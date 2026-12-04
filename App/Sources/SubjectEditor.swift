@@ -36,7 +36,7 @@ struct SubjectEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
+            ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: StudyTheme.cardPadding) {
                     HStack(spacing: StudyTheme.rowSpacing) {
                         StudyBadge(symbol: draft.icon, tint: draft.color.tint, size: .large)

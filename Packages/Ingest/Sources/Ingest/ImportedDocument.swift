@@ -50,7 +50,10 @@ public struct ImportedBlock: Identifiable, Sendable {
     /// A page-relative rectangle in 0...1 coordinates with the origin at the top left.
     public let region: CGRect?
 
-    public var needsReview: Bool { confidence.map { $0 < 0.65 } ?? false }
+    public var needsReview: Bool {
+        (confidence.map { $0 < 0.65 } ?? false)
+            || text.unicodeScalars.contains { $0.properties.generalCategory == .privateUse || $0.value == 0xFFFD }
+    }
 
     public init(
         id: UUID = UUID(),

@@ -6,6 +6,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1000000000000000000001F /* Math in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000019 /* Math */; };
 		A1000000000000000000001E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000018 /* Assets.xcassets */; };
 		A10000000000000000000001 /* StudyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* StudyApp.swift */; };
 		A10000000000000000000002 /* StudyHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* StudyHomeView.swift */; };
@@ -39,6 +40,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		A20000000000000000000019 /* Math */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Math; path = ../Packages/DesignSystem/Sources/DesignSystem/Resources/Math; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000018 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A20000000000000000000001 /* StudyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyApp.swift; sourceTree = "<group>"; };
 		A20000000000000000000002 /* StudyHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyHomeView.swift; sourceTree = "<group>"; };
@@ -83,7 +85,7 @@
 /* Begin PBXGroup section */
 		A40000000000000000000001 = {
 			isa = PBXGroup;
-			children = (A40000000000000000000002, A20000000000000000000018, A40000000000000000000003, A20000000000000000000006, A20000000000000000000009, A40000000000000000000004);
+			children = (A40000000000000000000002, A20000000000000000000018, A20000000000000000000019, A40000000000000000000003, A20000000000000000000006, A20000000000000000000009, A40000000000000000000004);
 			sourceTree = "<group>";
 		};
 		A40000000000000000000002 /* Sources */ = {
@@ -159,7 +161,7 @@
 		A30000000000000000000005 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (A1000000000000000000001E /* Assets.xcassets in Resources */,);
+			files = (A1000000000000000000001E /* Assets.xcassets in Resources */, A1000000000000000000001F /* Math in Resources */,);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */

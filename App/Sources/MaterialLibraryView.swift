@@ -80,7 +80,7 @@ struct MaterialLibraryView: View {
         .onReceive(NotificationCenter.default.publisher(for: Self.didSave)) { _ in refresh() }
         .fileImporter(
             isPresented: $showsFileImporter,
-            allowedContentTypes: [.image, .pdf],
+            allowedContentTypes: [.image, .pdf] + [UTType(filenameExtension: "docx")].compactMap { $0 },
             allowsMultipleSelection: false,
             onCompletion: handleSelectedFile
         )
@@ -93,7 +93,7 @@ struct MaterialLibraryView: View {
     private var importMenu: some View {
         Menu {
             Button { showsFileImporter = true } label: {
-                Label("Фото или PDF из файлов", systemImage: "folder")
+                Label("Фото, PDF или DOCX из файлов", systemImage: "folder")
             }
             #if os(iOS)
             Button { activeSheet = .photos } label: {

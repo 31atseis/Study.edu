@@ -30,7 +30,7 @@ struct ProofEditor: View {
                 .textFieldStyle(RoundedBorderTextFieldStyle())
             Button("Вставить доказательство", action: paste)
                 .disabled(draft.steps.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
-            ScrollView {
+            ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
                     ForEach(draft.steps.indices, id: \.self) { index in
                         VStack(alignment: .leading, spacing: 5) {

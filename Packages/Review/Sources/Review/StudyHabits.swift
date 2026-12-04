@@ -25,6 +25,7 @@ public struct StudyHabits: Equatable {
 public struct FocusSession: Codable, Equatable {
     public var deadline: Date?
     public var pausedSeconds: Int?
+    public var intervalSeconds: Int?
 
     public init(deadline: Date? = nil, pausedSeconds: Int? = nil) {
         self.deadline = deadline
@@ -44,6 +45,7 @@ public struct FocusSession: Codable, Equatable {
     }
 
     public mutating func start(seconds: Int, at now: Date) {
+        if pausedSeconds == nil { intervalSeconds = max(0, seconds) }
         deadline = now.addingTimeInterval(Double(max(0, seconds)))
         pausedSeconds = nil
     }

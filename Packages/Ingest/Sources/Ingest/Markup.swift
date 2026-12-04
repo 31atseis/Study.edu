@@ -24,10 +24,10 @@ public enum Markup {
         (.ticket, prefixPattern(#"билет|экзаменационный\s+билет|ticket|exam\s+ticket"#)),
         (.heading, prefixPattern(#"глава|раздел|тема|параграф|chapter|section|topic|unit|lecture|лекция"#)),
         (.heading, regex(#"^#{1,6}\s+\S"#)),
-        (.problem, regex(#"^(?:№\s*\d+(?:\.\d+)*[.)]?|\(\d+\)|\d+(?:\.\d+)*[.)]|\d+\.\d+(?:\.\d+)*)(?:\s|$)"#))
     ]
+    private static let numberedItem = regex(#"^(?:№\s*\d+(?:\.\d+)*[.)]?|\(\d+\)|\d+(?:\.\d+)*[.)]|\d+\.\d+(?:\.\d+)*)(?:\s|$)"#)
 
-    public static func blocks(from lines: [RecognizedLine]) -> [ImportedBlock] {
+    public static func blocks(from lines: [RecognizedLine], numberedItemsAreProblems: Bool = true) -> [ImportedBlock] {
         var result: [ImportedBlock] = []
         var current = PendingBlock()
         for line in lines {
@@ -38,8 +38,10 @@ public enum Markup {
                 continue
             }
 
-            let kind = classify(text)
-            let startsNewBlock = kind != .text || current.hasGap(before: line.region)
+            let range = NSRange(text.startIndex..., in: text)
+            let numbered = numberedItem.firstMatch(in: text, range: range) != nil
+            let kind = classify(text, numbered: numbered, numberedItemsAreProblems: numberedItemsAreProblems)
+            let startsNewBlock = numbered || kind != .text || current.hasGap(before: line.region)
             if startsNewBlock {
                 if let block = current.finish() { result.append(block) }
                 current = PendingBlock(kind: kind)
@@ -54,11 +56,13 @@ public enum Markup {
         return result
     }
 
-    private static func classify(_ text: String) -> ImportBlockKind {
+    private static func classify(_ text: String, numbered: Bool, numberedItemsAreProblems: Bool) -> ImportBlockKind {
         let range = NSRange(text.startIndex..., in: text)
         if let matching = rules.first(where: { $0.1.firstMatch(in: text, range: range) != nil }) {
             return matching.0
         }
+
+        if numbered { return numberedItemsAreProblems ? .problem : .text }
 
         let letters = text.filter(\.isLetter)
         if text.count <= 100, letters.count >= 4, letters.allSatisfy(\.isUppercase) {

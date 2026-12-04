@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v11), .iOS(.v15)],
     products: [.library(name: "StudyCore", targets: ["StudyCore"])],
     targets: [
-        .target(name: "StudyCore", resources: [.process("Resources")]),
+        .target(name: "StudyCore"),
         .testTarget(name: "StudyCoreTests", dependencies: ["StudyCore"])
     ]
 )

@@ -42,7 +42,7 @@ struct MaterialPreviewTests {
     }
 
     private func javascriptContext() throws -> JSContext {
-        let page = try #require(MaterialPreviewResources.pageURL)
+        let page = try #require(MaterialPreviewResources.findPage(in: [Bundle.module.bundleURL]))
         let context = try #require(JSContext())
         for filename in ["katex.min.js", "markdown-it.min.js", "preview.js"] {
             let url = page.deletingLastPathComponent().appendingPathComponent(filename)

@@ -86,7 +86,7 @@ struct IeltsView: View {
                 Toggle("10 минут на перенос ответов (бумажный формат)", isOn: $paper)
             }
             if section == .speaking {
-                Stepper("Минут на Speaking: \(speakingMinutes)", value: $speakingMinutes, in: 11...14)
+                StudyStepControl("Минут на Speaking: \(speakingMinutes)", value: $speakingMinutes, in: 11...14)
             }
             Text("Время: \(section.minutes(paperListening: paper, speakingMinutes: speakingMinutes)) мин")
                 .font(.caption).foregroundColor(.secondary)
@@ -174,7 +174,7 @@ struct IeltsView: View {
     private var bandCalculator: some View {
         VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
             Text("Перевод баллов · \(section.rawValue)").font(StudyTheme.cardTitle)
-            Stepper("Верных ответов: \(raw) из 40", value: $raw, in: 0...40)
+            StudyStepControl("Верных ответов: \(raw) из 40", value: $raw, in: 0...40)
             if let band = IeltsBands.estimate(raw: raw, section: section, track: track) {
                 Text("Ориентировочный band: \(band, specifier: "%.1f")")
             } else {
@@ -287,7 +287,7 @@ private struct IeltsEditor: View {
     }
 
     var body: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(exercise.section.rawValue).font(StudyTheme.cardTitle)
                 TextField("Название набора", text: $exercise.title).textFieldStyle(RoundedBorderTextFieldStyle())

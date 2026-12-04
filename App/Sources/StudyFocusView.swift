@@ -5,6 +5,7 @@ import StudyCore
 import SwiftUI
 #if os(iOS)
 @preconcurrency import UserNotifications
+import UIKit
 #endif
 
 struct StudyFocusView: View {
@@ -20,7 +21,7 @@ struct StudyFocusView: View {
     private static let goalKey = "daily-xp-goal.v1"
 
     var body: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
                 HStack {
                     Text("Учебный план").font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
@@ -28,16 +29,17 @@ struct StudyFocusView: View {
                     Button("Готово", action: close)
                 }
                 .studySectionHeader(tint: .coral)
-                StudyCard(tint: .violet) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("\(habits.todayXP) из \(goal) XP сегодня").font(StudyTheme.cardTitle)
-                        StudyProgressBar(value: Double(min(habits.todayXP, goal)), total: Double(goal))
-                            .accessibilityLabel("Прогресс дневной цели")
-                        Text("Серия: \(habits.streak) дн. · Всего: \(habits.xp) XP")
-                        Stepper("Дневная цель: \(goal) XP", value: Binding(get: { goal }, set: saveGoal), in: 5...200, step: 5)
-                    }
-                }
                 StudyFocusTimer(store: store, initiallyExpanded: true)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("\(habits.todayXP) / \(goal) XP").font(.title2.weight(.bold))
+                    StudyProgressBar(value: Double(min(habits.todayXP, goal)), total: Double(goal))
+                        .accessibilityLabel("Прогресс дневной цели")
+                    Text("Серия: \(habits.streak) дн. · Всего: \(habits.xp) XP")
+                        .font(.subheadline).foregroundColor(StudyTheme.muted)
+                    StudyStepControl("Дневная цель: \(goal) XP", value: Binding(get: { goal }, set: saveGoal), in: 5...200, step: 5)
+                }
+                .studySectionHeader(tint: .coral)
 
                 if !upcoming.isEmpty {
                     StudyCard(tint: .sky) {
@@ -70,6 +72,7 @@ struct StudyFocusView: View {
             }
             .padding(StudyTheme.cardPadding)
         }
+        .background(StudyTheme.canvas(for: .dark).edgesIgnoringSafeArea(.all))
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 490)
         #endif
@@ -140,49 +143,122 @@ struct StudyFocusTimer: View {
         _expanded = State(initialValue: initiallyExpanded)
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .largeTitle) private var countdownSize: CGFloat = 48
+
     var body: some View {
-        DisclosureGroup(isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: 8) {
-                if !running && session.pausedSeconds == nil {
-                    HStack {
-                        Button("Учёба 25 мин") { minutes = 25 }
-                        Button("Пауза 5 мин") { minutes = 5 }
-                    }
-                    Stepper("Интервал: \(minutes) мин", value: $minutes, in: 1...90)
-                }
+        VStack(alignment: .leading, spacing: 14) {
+            Button {
+                withAnimation(reduceMotion ? nil : StudyMotion.navigation) { expanded.toggle() }
+            } label: {
                 HStack {
-                    if running {
-                        Button("Приостановить") { change { $0.pause(at: $1) } }
-                    } else {
-                        Button(session.pausedSeconds != nil ? "Продолжить" : "Старт") {
+                    Label("Режим фокуса", systemImage: "timer")
+                    Spacer()
+                    if !expanded && (running || session.pausedSeconds != nil) {
+                        Text(timeText).font(.system(.body, design: .monospaced))
+                    }
+                    Image(systemName: "chevron.down")
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(StudyPressStyle())
+            .accessibilityValue(expanded ? "Развёрнут" : "Свёрнут")
+
+            if expanded {
+                HStack(spacing: 17) {
+                    ZStack {
+                        Circle().stroke(StudyTheme.muted.opacity(0.25), lineWidth: 3)
+                        Circle().trim(from: 0, to: progress)
+                            .stroke(StudyTheme.accent(for: .dark), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                    .frame(width: 56, height: 56)
+                    .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        countdown
+                            .font(.system(size: countdownSize, weight: .bold, design: .monospaced))
+                            .minimumScaleFactor(0.5).lineLimit(1)
+                            .accessibilityLabel("Осталось \(displaySeconds) секунд")
+                        Text(statusText).font(.caption.weight(.semibold))
+                            .foregroundColor(StudyTheme.muted)
+                    }
+                }
+                .animation(reduceMotion ? nil : .linear(duration: 0.6), value: progress)
+
+                if !running && session.pausedSeconds == nil {
+                    StudyActionGroup {
+                        Button("Учёба · 25 мин") { configure(25, rest: false) }
+                        Button("Пауза · 5 мин") { configure(5, rest: true) }
+                    }
+                    .buttonStyle(StudyPressStyle())
+                    StudyStepControl("Интервал: \(minutes) мин", value: $minutes, in: 1...90)
+                }
+                StudyActionGroup {
+                    Button(running ? "Приостановить" : session.pausedSeconds != nil ? "Продолжить" : "Старт") {
+                        if running {
+                            change { $0.pause(at: $1) }
+                        } else {
                             change { state, date in
                                 state.start(seconds: state.pausedSeconds ?? minutes * 60, at: date)
                             }
                         }
                     }
+                    .buttonStyle(StudyPrimaryAction(progress: running || session.pausedSeconds != nil ? progress : nil))
                     Button("Сбросить") { change { state, _ in state = FocusSession() } }
+                        .buttonStyle(StudyPressStyle())
                         .disabled(session.deadline == nil && session.pausedSeconds == nil)
                 }
-                if !failure.isEmpty { Text(failure).font(.caption).foregroundColor(.secondary) }
-            }
-            .padding(.top, 6)
-        } label: {
-            HStack {
-                Label("Учебный таймер", systemImage: "timer")
-                Spacer()
-                if session.deadline != nil || session.pausedSeconds != nil {
-                    Text(session.deadline != nil && remaining == 0 ? "Завершён" :
-                        String(format: "%02d:%02d", remaining / 60, remaining % 60))
-                        .font(.system(.body, design: .monospaced))
-                        .accessibilityLabel(remaining == 0 ? "Интервал завершён" : "Осталось \(remaining) секунд")
-                }
+                if !failure.isEmpty { Text(failure).font(.caption).foregroundColor(StudyTheme.muted) }
             }
         }
         .onAppear(perform: load)
         .onChange(of: scene) { if $0 == .active { load() } }
         .onReceive(NotificationCenter.default.publisher(for: Self.changed)) { _ in load() }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { tick in
-            if running { now = tick }
+            if scene == .active && running { now = tick }
+        }
+    }
+
+    @ViewBuilder
+    private var countdown: some View {
+        if #available(macOS 14, iOS 17, *), !reduceMotion {
+            Text(timeText)
+                .contentTransition(.numericText(countsDown: true))
+                .animation(.easeOut(duration: 0.24), value: displaySeconds)
+        } else {
+            Text(timeText)
+        }
+    }
+
+    @AppStorage("Study.focusRest") private var rest = false
+    private var displaySeconds: Int {
+        session.deadline == nil && session.pausedSeconds == nil ? minutes * 60 : remaining
+    }
+
+    private var timeText: String {
+        String(format: "%02d:%02d", displaySeconds / 60, displaySeconds % 60)
+    }
+
+    private var progress: Double {
+        guard session.deadline != nil || session.pausedSeconds != nil else { return 0 }
+        let total = max(remaining, session.intervalSeconds ?? minutes * 60, 1)
+        return 1 - Double(remaining) / Double(total)
+    }
+
+    private var statusText: String {
+        if session.deadline != nil && remaining == 0 { return "Интервал завершён" }
+        if session.pausedSeconds != nil { return "На паузе" }
+        return rest ? "Отдых" : "Учёба"
+    }
+
+    private func configure(_ value: Int, rest: Bool) {
+        withAnimation(reduceMotion ? nil : StudyMotion.navigation) {
+            self.rest = rest
+            minutes = value
         }
     }
 
@@ -205,6 +281,7 @@ struct StudyFocusTimer: View {
             now = timestamp
             failure = ""
             #if os(iOS)
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
             synchronizeNotification()
             #endif
             NotificationCenter.default.post(name: Self.changed, object: nil)

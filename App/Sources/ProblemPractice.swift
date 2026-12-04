@@ -312,7 +312,7 @@ struct ProblemPractice: View {
                 ForEach(Array(Set(available.map(\.topic))).sorted(), id: \.self) { Text($0).tag($0) }
             }
             DatePicker("Дата", selection: $examDate, in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
-            Stepper("Вес: \(examWeight)", value: $examWeight, in: 1...5)
+            StudyStepControl("Вес: \(examWeight)", value: $examWeight, in: 1...5)
             Button("Добавить") {
                 saveExamPlan {
                     $0.removeAll { $0.subject == subject && $0.topic == examTopic }

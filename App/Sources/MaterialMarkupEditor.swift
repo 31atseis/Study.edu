@@ -58,6 +58,8 @@ struct MaterialMarkupEditor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
+        scroll.hasVerticalScroller = false
+        scroll.hasHorizontalScroller = false
         guard let editor = scroll.documentView as? NSTextView else { return scroll }
         editor.isRichText = false
         editor.font = .systemFont(ofSize: NSFont.systemFontSize)

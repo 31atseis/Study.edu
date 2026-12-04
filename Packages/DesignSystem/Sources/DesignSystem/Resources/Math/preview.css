@@ -41,3 +41,9 @@ h1, h2, h3 { line-height: 1.24; margin: 1.2em 0 0.45em; }
 #preview > :first-child { margin-top: 0; }
 .katex-display { padding-block: 0.35em; }
 .katex-display > .katex { padding-inline: 0.18em; }
+
+@media (prefers-color-scheme: dark) {
+    body { background: #100D10; color: #F1E9E8; }
+}
+a { color: #862C49; text-decoration: none; }
+@media (prefers-color-scheme: dark) { a { color: #B77A90; } }

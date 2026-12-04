@@ -5,6 +5,7 @@ import PDFKit
 import Vision
 
 public enum MaterialImportError: LocalizedError {
+    case unreadableWord
     case unreadableImage
     case unreadablePDF
     case lockedPDF
@@ -13,6 +14,7 @@ public enum MaterialImportError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
+        case .unreadableWord: return "Не удалось открыть DOCX или сохранить вложенную иллюстрацию."
         case .unreadableImage: return "Не удалось открыть изображение."
         case .unreadablePDF: return "Не удалось открыть PDF."
         case .lockedPDF: return "PDF защищён паролем. Открой незашифрованную копию."
@@ -39,19 +41,28 @@ public enum MaterialImporter {
     static func read(
         data: Data, filename: String, recognizeText: (CGImage) throws -> [RecognizedLine]
     ) throws -> ImportedDocument {
+        if (filename as NSString).pathExtension.lowercased() == "docx" {
+            let pdf = try WordSource.pdf(from: data)
+            let convertedName = (filename as NSString).deletingPathExtension + " (из DOCX).pdf"
+            return try read(data: pdf, filename: convertedName) {
+                try recognizePhoto($0, recognizeText: recognizeText)
+            }
+        }
         let kind: ImportKind
         let pages: [ImportedPage]
         if data.prefix(1024).range(of: Data("%PDF-".utf8)) != nil
             || (filename as NSString).pathExtension.lowercased() == "pdf" {
             kind = .pdf
             let document = try openPDF(data)
+            let lectureName = #"^(?:lec(?:ture)?|лекци[яи])[- _]?[0-9]"#
+            let isLecture = filename.range(of: lectureName, options: [.regularExpression, .caseInsensitive]) != nil
             pages = try (1...document.pageCount).map { number in
                 try autoreleasepool {
                     guard let page = document.page(at: number - 1) else {
                         throw MaterialImportError.missingPage(number)
                     }
                     if let extracted = pdfLines(page), !extracted.isEmpty {
-                        return ImportedPage(number: number, blocks: Markup.blocks(from: extracted))
+                        return ImportedPage(number: number, blocks: Markup.blocks(from: extracted, numberedItemsAreProblems: !isLecture))
                     }
                     let image = try renderPDFPage(page, number: number)
                     return ocrPage(image, number: number, recognizeText: recognizeText)
@@ -60,7 +71,7 @@ public enum MaterialImporter {
         } else {
             kind = .image
             let image = try makeImage(data)
-            pages = [ocrPage(image, number: 1, recognizeText: recognizeText)]
+            pages = [ocrPage(image, number: 1) { try recognizePhoto($0, recognizeText: recognizeText) }]
         }
         return ImportedDocument(original: data, filename: filename, kind: kind, pages: pages)
     }
@@ -185,6 +196,77 @@ public enum MaterialImporter {
                 ocrFailure: "Не удалось распознать текст на странице \(number) (\(failure.domain): \(failure.code))."
             )
         }
+    }
+
+    private static func recognizePhoto(
+        _ image: CGImage, recognizeText: (CGImage) throws -> [RecognizedLine]
+    ) throws -> [RecognizedLine] {
+        let baseline = Result { try recognizeText(image) }
+        let initial = (try? baseline.get()) ?? []
+        guard min(image.width, image.height) >= 800, initial.count < 4 else {
+            return orderPhotoLines(try baseline.get())
+        }
+
+        let width = CGFloat(image.width)
+        let height = CGFloat(image.height)
+        let span: CGFloat = 0.61
+        var lines = initial
+        for y in [CGFloat.zero, 1 - span] {
+            for x in [CGFloat.zero, 1 - span] {
+                let area = CGRect(x: x * width, y: y * height,
+                                  width: span * width, height: span * height).integral
+                guard let tile = image.cropping(to: area), let found = try? recognizeText(tile) else { continue }
+                for line in found {
+                    guard let bounds = line.region else { continue }
+                    let region = CGRect(x: (area.minX + bounds.minX * area.width) / width,
+                                        y: (area.minY + bounds.minY * area.height) / height,
+                                        width: bounds.width * area.width / width,
+                                        height: bounds.height * area.height / height)
+                    let duplicate = lines.contains { previous in
+                        guard let other = previous.region else { return false }
+                        let overlap = other.intersection(region)
+                        return !overlap.isNull && overlap.width * overlap.height >
+                            0.55 * min(other.width * other.height, region.width * region.height)
+                    }
+                    if !duplicate {
+                        lines.append(RecognizedLine(text: line.text, confidence: line.confidence, region: clipped(region)))
+                    }
+                }
+            }
+        }
+        if lines.isEmpty { return try baseline.get() }
+        return orderPhotoLines(lines)
+    }
+
+    static func orderPhotoLines(_ lines: [RecognizedLine]) -> [RecognizedLine] {
+        func readingOrder(_ lines: [RecognizedLine]) -> [RecognizedLine] {
+            lines.sorted {
+                let left = $0.region ?? .zero
+                let right = $1.region ?? .zero
+                return left.minY == right.minY ? left.minX < right.minX : left.minY < right.minY
+            }
+        }
+
+        guard lines.allSatisfy({ $0.region != nil }) else { return lines }
+        for divider in [CGFloat(0.5), 0.46, 0.54] {
+            let left = lines.filter { ($0.region?.maxX ?? 1) <= divider + 0.018 }
+            let right = lines.filter { ($0.region?.minX ?? 0) >= divider - 0.018
+                && ($0.region?.maxX ?? 0) > divider + 0.018 }
+            let spanning = lines.filter {
+                ($0.region?.minX ?? 1) < divider - 0.018 && ($0.region?.maxX ?? 0) > divider + 0.018
+            }
+            guard left.count >= 3, right.count >= 3, spanning.count <= max(2, lines.count / 8),
+                  let leftMin = left.compactMap({ $0.region?.minY }).min(),
+                  let leftMax = left.compactMap({ $0.region?.maxY }).max(),
+                  let rightMin = right.compactMap({ $0.region?.minY }).min(),
+                  let rightMax = right.compactMap({ $0.region?.maxY }).max(),
+                  min(leftMax, rightMax) - max(leftMin, rightMin) >= 0.15 else { continue }
+            let last = min(leftMin, rightMin)
+            return readingOrder(spanning.filter { ($0.region?.minY ?? 0) <= last })
+                + readingOrder(left) + readingOrder(right)
+                + readingOrder(spanning.filter { ($0.region?.minY ?? 0) > last })
+        }
+        return readingOrder(lines)
     }
 
     private static func recognize(_ image: CGImage) throws -> [RecognizedLine] {

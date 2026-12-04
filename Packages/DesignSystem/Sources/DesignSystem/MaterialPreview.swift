@@ -20,7 +20,27 @@ public struct MaterialPreview: View {
 }
 
 enum MaterialPreviewResources {
-    static let pageURL = Bundle.module.url(forResource: "index", withExtension: "html", subdirectory: "Math")
+    static let pageURL: URL? = {
+        let main = Bundle.main
+        let imageBundle = Bundle(for: BundleAnchor.self)
+        let roots = [main.resourceURL, main.bundleURL, main.bundleURL.deletingLastPathComponent(),
+                     imageBundle.resourceURL, imageBundle.bundleURL, imageBundle.bundleURL.deletingLastPathComponent()]
+        return findPage(in: roots.compactMap { $0 })
+    }()
+
+    static func findPage(in roots: [URL]) -> URL? {
+        for root in roots {
+            let resourceBundle = root.appendingPathComponent("DesignSystem_DesignSystem.bundle", isDirectory: true)
+            let locations = [root, resourceBundle, resourceBundle.appendingPathComponent("Contents/Resources")]
+            for location in locations {
+                let page = location.appendingPathComponent("Math/index.html")
+                if FileManager.default.fileExists(atPath: page.path) { return page }
+            }
+        }
+        return nil
+    }
+
+    private final class BundleAnchor {}
 }
 
 private struct PreviewWebView {

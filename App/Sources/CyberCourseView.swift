@@ -64,7 +64,7 @@ struct CyberCourseView: View {
                 ForEach(CyberLessons.items) { Text($0.title.text(russian: russian)).tag($0.id) }
             }
             if let lesson {
-                ScrollView {
+                ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
                         ForEach(Array(lesson.paragraphs.enumerated()), id: \.offset) { index, paragraph in
                             VStack(alignment: .leading, spacing: 6) {
@@ -103,7 +103,7 @@ struct CyberCourseView: View {
         VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
             Toggle("Только новые слова", isOn: $onlyNew)
             if let item = visibleTerms.isEmpty ? nil : visibleTerms[position % visibleTerms.count] {
-                ScrollView {
+                ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
                         StudyCard(tint: .teal) {
                             VStack(alignment: .leading, spacing: 8) {

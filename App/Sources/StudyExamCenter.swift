@@ -329,9 +329,9 @@ private struct ExamVariantView: View {
                 Text("Для экзамена нужен хотя бы один блок типа «Билет».").foregroundColor(.secondary)
                 Spacer()
             } else {
-                Stepper("Билетов в варианте: \(selectedCount)",
+                StudyStepControl("Билетов в варианте: \(selectedCount)",
                         value: Binding(get: { selectedCount }, set: { count = $0 }), in: 1...tickets.count)
-                Stepper("Минут на вариант: \(minutes)", value: $minutes, in: 5...180, step: 5)
+                StudyStepControl("Минут на вариант: \(minutes)", value: $minutes, in: 5...180, step: 5)
                 Button("Начать случайный вариант", action: start)
                 Spacer()
             }

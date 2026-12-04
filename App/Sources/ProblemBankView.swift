@@ -251,7 +251,7 @@ private struct BankEditor: View {
             Text("Карточка задачи").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text(question.statement).lineLimit(4)
             Text(question.source).font(.caption).foregroundColor(.secondary)
-            Stepper("Сложность: \(difficulty)", value: $difficulty, in: 1...5)
+            StudyStepControl("Сложность: \(difficulty)", value: $difficulty, in: 1...5)
             TextField("Ответ, если есть", text: $answer).textFieldStyle(RoundedBorderTextFieldStyle())
             Text("Решение, если есть").font(.headline)
             TextEditor(text: $solution).frame(minHeight: 100).border(Color.secondary.opacity(0.3))

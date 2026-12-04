@@ -1,3 +1,4 @@
+import DesignSystem
 import DevConsole
 import StudyCore
 import SwiftUI
@@ -30,6 +31,7 @@ struct StudyApp: App {
                     .padding(24)
                 }
             }
+            .studyChrome()
             .onAppear(perform: bootstrap.openIfNeeded)
         }
         #if os(macOS)

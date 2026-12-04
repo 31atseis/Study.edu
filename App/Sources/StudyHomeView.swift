@@ -5,6 +5,9 @@ import ProblemEngine
 import StudyCore
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+#endif
 
 @MainActor
 struct StudyHomeView: View {
@@ -32,6 +35,11 @@ struct StudyHomeView: View {
     @State private var problemCount: Int?
     @State private var attempts: [ProblemAttempt] = []
     @State private var selectedSubject: UUID?
+    @State private var hoveredSubject: UUID?
+    @State private var keyboardSubject: UUID?
+    #if os(iOS)
+    @State private var scrollSubject: UUID?
+    #endif
     @Namespace private var subjectMotion
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .largeTitle) private var headlineSize: CGFloat = 56
@@ -72,7 +80,10 @@ struct StudyHomeView: View {
                 showsLab = false
                 if let measuredSubject { measureSubject(measuredSubject) }
                 refreshActivity()
-            }, content: sheetContent)
+            }) { sheet in
+                sheetContent(sheet)
+                    .studyChrome()
+            }
             .alert(item: $activeAlert, content: alertContent)
     }
 
@@ -182,37 +193,91 @@ struct StudyHomeView: View {
         Button { selectSubject(subject.id) } label: { subjectLabel(subject, prominent: prominent) }
             .buttonStyle(StudyPressStyle())
             .accessibilityAddTraits(selectedSubject == subject.id ? .isSelected : [])
+            .onHover { inside in
+                if inside || hoveredSubject == subject.id {
+                    withAnimation(reduceMotion ? nil : StudyMotion.interaction) {
+                        hoveredSubject = inside ? subject.id : nil
+                    }
+                }
+            }
+            .focusable { focused in
+                if focused || keyboardSubject == subject.id {
+                    withAnimation(reduceMotion ? nil : StudyMotion.interaction) {
+                        keyboardSubject = focused ? subject.id : nil
+                    }
+                }
+            }
         #else
         NavigationLink(destination: subjectDetail(id: subject.id)) { subjectLabel(subject, prominent: prominent) }
+            .buttonStyle(StudyPressStyle())
+            .simultaneousGesture(TapGesture().onEnded {
+                UISelectionFeedbackGenerator().selectionChanged()
+            })
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: SubjectScrollPosition.self,
+                                          value: prominent ? [subject.id: proxy.frame(in: .named("study-subjects")).midY] : [:])
+                }
+            )
         #endif
     }
 
     private func subjectLabel(_ subject: Subject, prominent: Bool) -> some View {
-        HStack(spacing: 10) {
+        #if os(iOS)
+        let active = prominent ? scrollSubject : selectedSubject
+        #else
+        let active = hoveredSubject ?? keyboardSubject ?? selectedSubject
+        #endif
+        let emphasized = active == subject.id
+        return HStack(spacing: 12) {
             ZStack {
                 Color.clear
-                if prominent {
-                    Image(systemName: subject.icon)
-                        .font(.system(size: 16, weight: .light))
-                        .foregroundColor(StudyTheme.accent(for: colorScheme))
-                        .accessibilityHidden(true)
-                } else if selectedSubject != subject.id {
-                    subjectMark(subject, size: 15)
+                if prominent || selectedSubject != subject.id {
+                    if prominent {
+                        Image(systemName: subject.icon)
+                            .font(.system(size: emphasized ? 24 : 16, weight: .medium))
+                            .foregroundColor(StudyTheme.accent(for: .dark))
+                            .accessibilityHidden(true)
+                    } else {
+                        subjectMark(subject, size: emphasized ? 20 : 15)
+                    }
                 }
             }
-            .frame(width: 24, height: 24)
-            Text(subject.name)
-                .font(prominent ? .system(.title2, design: .serif).weight(.semibold)
-                    : .body.weight(selectedSubject == subject.id ? .bold : .medium))
-                .fixedSize(horizontal: false, vertical: true)
+            .frame(width: emphasized ? 32 : 24, height: emphasized ? 32 : 24)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(subject.name)
+                    .font(prominent ? .system(emphasized ? .title2 : .headline).weight(.bold)
+                          : .body.weight(emphasized ? .bold : .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                if emphasized && prominent {
+                    let kind = ProblemSubject.allCases.first { $0.title == subject.name }
+                    let count = StudyProblemCatalog.templates.filter { $0.subject == kind }.count
+                    if count > 0 {
+                        Text("Шаблонов практики: \(count)").font(.caption).foregroundColor(StudyTheme.muted)
+                    }
+                }
+            }
             Spacer(minLength: 0)
-            if selectedSubject == subject.id {
-                Circle().fill(subject.color.tint.color).frame(width: 6, height: 6).accessibilityHidden(true)
+            if emphasized {
+                Image(systemName: "arrow.up.right").font(.caption).foregroundColor(StudyTheme.accent(for: .dark))
+                    .accessibilityHidden(true)
             }
         }
-        .padding(.vertical, 7)
+        .padding(.vertical, emphasized ? 13 : active == nil ? 8 : 5)
+        .foregroundColor(StudyTheme.ink)
+        .opacity(active == nil || emphasized ? 1 : 0.77)
         .contentShape(Rectangle())
     }
+
+    #if os(iOS)
+    private struct SubjectScrollPosition: PreferenceKey {
+        static var defaultValue: [UUID: CGFloat] { [:] }
+
+        static func reduce(value: inout [UUID: CGFloat], nextValue: () -> [UUID: CGFloat]) {
+            value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+        }
+    }
+    #endif
 
     @ViewBuilder
     private func subjectMark(_ subject: Subject, size: CGFloat) -> some View {
@@ -253,7 +318,7 @@ struct StudyHomeView: View {
 
     #if os(iOS)
     private var mobileDashboard: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
                 dashboardEditorial
                 if let loadFailure {
@@ -282,6 +347,17 @@ struct StudyHomeView: View {
             }
             .padding(16)
         }
+        .coordinateSpace(name: "study-subjects")
+        .onPreferenceChange(SubjectScrollPosition.self) { positions in
+            let focus: CGFloat = 240
+            let nearest = positions.filter { (80...420).contains($0.value) }
+                .min { abs($0.value - focus) < abs($1.value - focus) }
+            let previous = scrollSubject.flatMap { positions[$0] }
+            if let nearest, let previous, abs(previous - focus) < abs(nearest.value - focus) + 22 { return }
+            if scrollSubject != nearest?.key {
+                withAnimation(reduceMotion ? nil : StudyMotion.interaction) { scrollSubject = nearest?.key }
+            }
+        }
         .background(StudyTheme.canvas(for: colorScheme).overlay(StudyAtmosphere(tint: .violet)))
         .navigationTitle("Предметы")
         .toolbar { workspaceToolbar }
@@ -302,7 +378,7 @@ struct StudyHomeView: View {
     @ViewBuilder
     private func subjectDetail(id: UUID) -> some View {
         if let subject = workspace.subject(withID: id) {
-            ScrollView {
+            ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: StudyTheme.cardPadding) {
                     subjectHeading(subject).studyEntrance(0)
 
@@ -335,7 +411,7 @@ struct StudyHomeView: View {
                 subjectOptions(subject)
             }
             Text(subject.name)
-                .font(.system(size: headlineSize, weight: .semibold, design: .serif))
+                .font(.system(size: headlineSize, weight: .black, design: .default))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             if kind != nil {
@@ -448,7 +524,7 @@ struct StudyHomeView: View {
         let history = recorded
         return VStack(alignment: .leading, spacing: 24) {
             Text("Время учиться.")
-                .font(.system(size: headlineSize, weight: .semibold, design: .serif))
+                .font(.system(size: headlineSize, weight: .black, design: .default))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .studyEntrance(0)
@@ -490,7 +566,7 @@ struct StudyHomeView: View {
     }
 
     private var workspacePlaceholder: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 22) {
                 dashboardEditorial
                 if !workspace.subjects.isEmpty {
@@ -577,7 +653,7 @@ struct StudyHomeView: View {
             } else if showsPromptSettings {
                 MaterialPromptSettings()
             } else {
-                ScrollView {
+                ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
                         Button("Шаблон запроса для ChatGPT") { showsPromptSettings = true }
                         Button("Лаборатория") { showsLab = true }

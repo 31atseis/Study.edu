@@ -1,13 +1,22 @@
 import Foundation
 
 public enum MaterialPromptTemplate {
-    public static let defaultTemplate: String = {
-        guard let url = Bundle.module.url(forResource: "MaterialPrompt", withExtension: "txt"),
-              let source = try? String(contentsOf: url, encoding: .utf8) else {
-            return "{{subject}} · {{topic}}\n{{text}}\n{{answer}}\n{{solution}}\nОбъясни материал по шагам."
-        }
-        return source.trimmingCharacters(in: .newlines)
-    }()
+    public static let defaultTemplate = """
+    Помоги мне разобраться в учебном материале. Объясни его по шагам и укажи, что полезно проверить самостоятельно.
+
+    Предмет: {{subject}}
+    Тема: {{topic}}
+    Тип: {{kind}}
+
+    Текст материала:
+    {{text}}
+
+    Мой ответ или заметки:
+    {{answer}}
+
+    Решение приложения:
+    {{solution}}
+    """
 
     private static let placeholders = try? NSRegularExpression(pattern: #"\{\{([a-z]+)\}\}"#)
 

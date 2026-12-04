@@ -56,6 +56,19 @@ struct MaterialImporterTests {
     }
 
     @Test
+    func keepsTextFromPagesAfterTitlePage() throws {
+        let data = try makePDF(includeRasterPage: true)
+        let result = try MaterialImporter.read(data: data, filename: "lecture.pdf") { _ in
+            [RecognizedLine(text: "Lecture body on page two.")]
+        }
+
+        #expect(result.pages.map(\.number) == [1, 2])
+        #expect(result.pages[0].blocks.first?.text == "Problem 1. Find x.")
+        #expect(result.pages[1].blocks.first?.text == "Lecture body on page two.")
+        #expect(result.pages[1].ocrFailure == nil)
+    }
+
+    @Test
     func blankPhotoRemainsEditableWithoutAFailure() throws {
         let data = try makePhoto()
         let result = try MaterialImporter.read(data: data, filename: "blank.jpg") { image in
@@ -70,6 +83,52 @@ struct MaterialImporterTests {
         #expect(page.ocrFailure == nil)
     }
 
+    @Test
+    func sparsePhotoUsesOverlappingTilesWithoutDuplicatingTheHeading() throws {
+        let photo = try makeRasterImage(width: 1000, height: 1000)
+        let data = NSMutableData()
+        let encoder = try #require(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(encoder, photo, nil)
+        #expect(CGImageDestinationFinalize(encoder))
+        var pass = 0
+        let result = try MaterialImporter.read(data: data as Data, filename: "notes.png") { _ in
+            defer { pass += 1 }
+            switch pass {
+            case 0:
+                return [RecognizedLine(text: "Heading", region: CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.05))]
+            case 1:
+                return [RecognizedLine(text: "Heading", region: CGRect(x: 0.16, y: 0.16, width: 0.32, height: 0.08))]
+            case 4:
+                return [RecognizedLine(text: "Small print", region: CGRect(x: 0.45, y: 0.45, width: 0.3, height: 0.08))]
+            default: return []
+            }
+        }
+        let text = result.pages[0].blocks.map(\.text).joined(separator: "\n")
+        #expect(pass == 5)
+        #expect(text.components(separatedBy: "Heading").count == 2)
+        #expect(text.contains("Small print"))
+        #expect(result.pages[0].blocks.last?.region?.maxY ?? 0 > 0.70)
+    }
+
+    @Test
+    func photoWithTwoColumnsReadsEachColumnBeforeTheNext() {
+        let lines = (0..<3).flatMap { row -> [RecognizedLine] in
+            let y = Double(row) * 0.17 + 0.18
+            return [
+                RecognizedLine(text: "left \(row)", region: CGRect(x: 0.07, y: y, width: 0.32, height: 0.05)),
+                RecognizedLine(text: "right \(row)", region: CGRect(x: 0.57, y: y, width: 0.33, height: 0.05))
+            ]
+        }
+        #expect(MaterialImporter.orderPhotoLines(lines).map(\.text) ==
+                ["left 0", "left 1", "left 2", "right 0", "right 1", "right 2"])
+    }
+
+    @Test
+    func legacyPdfGlyphsRequireReview() {
+        #expect(ImportedBlock(text: "A \u{F0C8} B", kind: .problem).needsReview)
+        #expect(!ImportedBlock(text: "A ∪ B", kind: .problem).needsReview)
+    }
+
     private func makePhoto() throws -> Data {
         let original = try makeRasterImage()
         let data = NSMutableData()
@@ -79,9 +138,9 @@ struct MaterialImporterTests {
         return data as Data
     }
 
-    private func makeRasterImage() throws -> CGImage {
+    private func makeRasterImage(width: Int = 20, height: Int = 40) throws -> CGImage {
         let canvas = try #require(CGContext(
-            data: nil, width: 20, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         ))
         return try #require(canvas.makeImage())

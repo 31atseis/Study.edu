@@ -5,16 +5,21 @@ public enum StudyTheme {
     public static let cardPadding: CGFloat = 24
     public static let cornerRadius: CGFloat = 22
 
+    public static let ink = StudyRGB(0xF1E9E8).color
+    public static let muted = StudyRGB(0xA99CA3).color
+    public static let wine = StudyRGB(0x54152D).color
+    public static let garnet = StudyRGB(0x862C49).color
+
     public static func accent(for scheme: ColorScheme) -> Color {
-        (scheme == .dark ? StudyRGB(0xC4B5FF) : StudyRGB(0x5233B8)).color
+        StudyRGB(scheme == .dark ? 0xB77A90 : 0x862C49).color
     }
 
     public static func canvas(for scheme: ColorScheme) -> Color {
-        (scheme == .dark ? StudyRGB(0x181725) : StudyRGB(0xF5F2FB)).color
+        StudyRGB(0x100D10).color
     }
 
     public static func panel(for scheme: ColorScheme) -> Color {
-        (scheme == .dark ? StudyRGB(0x242235) : StudyRGB(0xFFFFFF)).color
+        StudyRGB(0x21191E).color
     }
 }
 
@@ -25,14 +30,14 @@ public enum StudyTint: CaseIterable {
 
     var rgb: StudyRGB {
         switch self {
-        case .coral: return StudyRGB(0xFFAA95)
-        case .amber: return StudyRGB(0xF9CC75)
-        case .lime: return StudyRGB(0xD5ED86)
-        case .teal: return StudyRGB(0x87E5CC)
-        case .sky: return StudyRGB(0xA7DAFB)
-        case .indigo: return StudyRGB(0xB9BBFF)
-        case .violet: return StudyRGB(0xDBBAFD)
-        case .rose: return StudyRGB(0xF8B6D7)
+        case .coral: return StudyRGB(0xD4A09F)
+        case .amber: return StudyRGB(0xCAA395)
+        case .lime: return StudyRGB(0xC8B0A3)
+        case .teal: return StudyRGB(0xAFA9A7)
+        case .sky: return StudyRGB(0xC1A5AD)
+        case .indigo: return StudyRGB(0xD1A8B6)
+        case .violet: return StudyRGB(0xCBA0B2)
+        case .rose: return StudyRGB(0xD9B3BD)
         }
     }
 }
@@ -115,23 +120,75 @@ public struct StudyCard<Content: View>: View {
 
 public struct StudyPrimaryAction: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
-    public init() {}
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let progress: Double?
+
+    public init(progress: Double? = nil) { self.progress = progress }
 
     public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let amount = min(1, max(0, progress ?? 1))
+        return configuration.label
             .font(.body.weight(.semibold))
-            .foregroundColor(StudyBadge.foreground.color)
-            .padding(.horizontal, 14)
+            .foregroundColor(StudyTheme.ink)
+            .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .frame(minHeight: 44)
-            .background(RoundedRectangle(cornerRadius: 14).fill(StudyTint.indigo.color))
-            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.5)
+            .background(
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        StudyTheme.wine
+                        LinearGradient(gradient: Gradient(colors: [StudyTheme.wine, StudyTheme.garnet]),
+                                       startPoint: .leading, endPoint: .trailing)
+                            .frame(width: proxy.size.width * amount)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+            )
+            .opacity(enabled ? (configuration.isPressed ? 0.76 : 1) : 0.50)
+            .animation(reduceMotion ? nil : .linear(duration: 0.6), value: amount)
             .contentShape(Rectangle())
     }
 }
 
+public struct StudyStepControl: View {
+    private let title: String
+    @Binding private var value: Int
+    private let range: ClosedRange<Int>
+    private let step: Int
+
+    public init(_ title: String, value: Binding<Int>, in range: ClosedRange<Int>, step: Int = 1) {
+        self.title = title
+        _value = value
+        self.range = range
+        self.step = step
+    }
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            Text(title).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            adjust("Уменьшить", icon: "minus", delta: -step, enabled: value > range.lowerBound)
+            adjust("Увеличить", icon: "plus", delta: step, enabled: value < range.upperBound)
+        }
+    }
+
+    private func adjust(_ label: String, icon: String, delta: Int, enabled: Bool) -> some View {
+        Button {
+            value = min(range.upperBound, max(range.lowerBound, value + delta))
+        } label: {
+            Image(systemName: icon)
+                .frame(width: 44, height: 44)
+                .background(Rectangle().strokeBorder(StudyTheme.muted.opacity(0.35), lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(StudyPressStyle())
+        .disabled(!enabled)
+        .accessibilityLabel(label + ": " + title)
+    }
+}
+
 public extension StudyTheme {
-    static var sectionTitle: Font { .system(.title, design: .serif).weight(.semibold) }
+    static var sectionTitle: Font { .system(.title, design: .default).weight(.bold) }
 }
 
 public extension View {
@@ -240,5 +297,20 @@ public struct StudyActionGroup<Content: View>: View {
             HStack(spacing: StudyTheme.rowSpacing) { content }
             #endif
         }
+    }
+}
+
+
+public extension View {
+    func studyChrome() -> some View {
+        self
+            .foregroundColor(StudyTheme.ink)
+            .accentColor(StudyTheme.accent(for: .dark))
+            .buttonStyle(StudyPressStyle())
+            #if os(macOS)
+            .menuStyle(BorderlessButtonMenuStyle())
+            #endif
+            .background(StudyTheme.canvas(for: .dark).edgesIgnoringSafeArea(.all))
+            .preferredColorScheme(.dark)
     }
 }

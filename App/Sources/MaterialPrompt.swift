@@ -55,7 +55,7 @@ struct MaterialPromptSettings: View {
     @State private var draft = ""
 
     var body: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Шаблон для ChatGPT")
                     .font(.headline)

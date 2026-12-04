@@ -110,7 +110,7 @@ struct MaterialReviewView: View {
 
     private var source: some View {
         MaterialPageSource(
-            data: material.original, kind: material.kind, page: $page, pageCount: material.pageCount,
+            data: material.original, kind: material.kind, page: Binding(get: { page }, set: { showPage($0) }), pageCount: material.pageCount,
             regions: selected?.anchors.filter { $0.page == page }.compactMap(\.region) ?? [],
             warning: pageWarnings[page]
         )
@@ -120,8 +120,8 @@ struct MaterialReviewView: View {
         VStack(spacing: 0) {
             blockNavigator
             Divider()
-            if let selected {
-                ScrollView {
+            if let selected, selected.anchors.contains(where: { $0.page == page }) {
+                ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 16) {
                         if let confidence = selected.confidence {
                             Text("Уверенность OCR: \(Int((confidence * 100).rounded()))%")
@@ -158,6 +158,16 @@ struct MaterialReviewView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .id(selected.id)
+            } else {
+                VStack(spacing: 12) {
+                    Text("Страница \(page)").font(.headline)
+                    Text(pageWarnings[page] ?? "На этой странице нет распознанных блоков.")
+                        .foregroundColor(.secondary)
+                    Button("Добавить текст вручную", action: addBlock)
+                }
+                .multilineTextAlignment(.center)
+                .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
@@ -165,6 +175,8 @@ struct MaterialReviewView: View {
     private var blockNavigator: some View {
         let index = selectedIndex ?? 0
         return VStack(alignment: .leading, spacing: 8) {
+            Text("Страница \(page) из \(material.pageCount) · Блоков: \(blocks.count)")
+                .font(.subheadline.weight(.semibold))
             HStack {
                 Button { selectBlock(at: index - 1) } label: {
                     Image(systemName: "chevron.left").accessibilityLabel("Предыдущий блок")
@@ -276,7 +288,16 @@ struct MaterialReviewView: View {
         let unavailable = ticket.relatedBlockIDs.filter { id in !available.contains { $0.id == id } }
         let ordered = available.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
 
-        return DisclosureGroup("Связанные материалы", isExpanded: $referencesExpanded) {
+        return VStack(alignment: .leading, spacing: 8) {
+            Button {
+                referencesExpanded.toggle()
+            } label: {
+                Label("Связанные материалы", systemImage: referencesExpanded ? "chevron.down" : "chevron.right")
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(StudyPressStyle())
+            .accessibilityValue(referencesExpanded ? "Развёрнуто" : "Свёрнуто")
+            if referencesExpanded {
             LazyVStack(alignment: .leading, spacing: 8) {
                 if ordered.isEmpty && unavailable.isEmpty {
                     Text("Нет определений, теорем или доказательств для связи.")
@@ -300,6 +321,7 @@ struct MaterialReviewView: View {
                 }
             }
             .padding(.top, 8)
+        }
         }
         .onChange(of: referencesExpanded) { expanded in
             if expanded { loadReferences(subjectID: ticket.subjectID) }
@@ -386,14 +408,22 @@ struct MaterialReviewView: View {
         select(blocks[index].id)
     }
 
-    private func select(_ id: UUID) {
+    private func showPage(_ number: Int) {
+        page = number
+        if selected?.anchors.contains(where: { $0.page == number }) == true { return }
+        if let first = blocks.first(where: { $0.anchors.contains(where: { $0.page == number }) }) {
+            select(first.id, followPage: false)
+        }
+    }
+
+    private func select(_ id: UUID, followPage: Bool = true) {
         selectedID = id
-        if let page = selected?.anchors.first?.page { self.page = page }
+        if followPage, let page = selected?.anchors.first?.page { self.page = page }
         cursor = nil
         notification = nil
         referencesExpanded = false
         references = []
-        panel = .text
+        if followPage { panel = .text }
     }
 
     private static func manualBlock(onPage page: Int, subjectID: UUID, topic: String = "") -> MaterialBlock {
@@ -577,7 +607,13 @@ private struct MaterialPageSource: View {
     @State private var preview: CGImage?
     @State private var failure: String?
     @State private var request: Task<Void, Never>?
-    @State private var zoomed = false
+    @State private var zoom = SourceZoom.width
+
+    private enum SourceZoom: String, CaseIterable {
+        case page = "Страница"
+        case width = "По ширине"
+        case enlarged = "Увеличить"
+    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -590,11 +626,15 @@ private struct MaterialPageSource: View {
                     Image(systemName: "chevron.right").accessibilityLabel("Следующая страница")
                 }.disabled(page >= pageCount)
                 Spacer()
-                Button {
-                    zoomed.toggle()
+                Menu {
+                    ForEach(SourceZoom.allCases, id: \.self) { mode in
+                        Button { zoom = mode } label: {
+                            if zoom == mode { Label(mode.rawValue, systemImage: "checkmark") }
+                            else { Text(mode.rawValue) }
+                        }
+                    }
                 } label: {
-                    Image(systemName: zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass")
-                        .accessibilityLabel(zoomed ? "Уменьшить страницу" : "Увеличить страницу")
+                    Image(systemName: "magnifyingglass").accessibilityLabel("Масштаб страницы")
                 }.disabled(preview == nil)
             }
             if let warning {
@@ -606,12 +646,13 @@ private struct MaterialPageSource: View {
             if let preview {
                 GeometryReader { geometry in
                     let ratio = CGFloat(preview.width) / CGFloat(preview.height)
-                    let width = min(max(1, geometry.size.width), max(1, geometry.size.height) * ratio)
-                        * (zoomed ? 2 : 1)
+                    let available = max(1, geometry.size.width)
+                    let width = zoom == .page ? min(available, max(1, geometry.size.height) * ratio)
+                        : available * (zoom == .enlarged ? 1.7 : 1)
                     let height = width / ratio
-                    ScrollView([.horizontal, .vertical]) {
+                    ScrollView([.horizontal, .vertical], showsIndicators: false) {
                         render(preview, width: width, height: height)
-                            .frame(minWidth: geometry.size.width, minHeight: geometry.size.height)
+                            .frame(minWidth: geometry.size.width, alignment: .topLeading)
                     }
                 }
             } else if let failure {
