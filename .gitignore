@@ -1,0 +1,8 @@
+/.study-git/
+.DS_Store
+DerivedData/
+.build/
+xcuserdata/
+*.xcuserstate
+
+/App/StudyCloud.local.xcconfig

@@ -1,0 +1,21 @@
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY[sdk=macosx*] = -
+CODE_SIGN_ENTITLEMENTS[sdk=macosx*] = Study.entitlements
+CURRENT_PROJECT_VERSION = 1
+MARKETING_VERSION = 0.1.0
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*] = public.app-category.education
+INFOPLIST_KEY_NSCameraUsageDescription[sdk=iphone*] = Камера нужна для добавления фото учебных материалов.
+INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphone*] = YES
+INFOPLIST_KEY_UISupportedInterfaceOrientations[sdk=iphone*] = UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad[sdk=iphone*] = UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+PRODUCT_BUNDLE_IDENTIFIER = app.study.local
+PRODUCT_NAME = Study
+SUPPORTS_MACCATALYST = NO
+
+STUDY_CLOUD_CONTAINER =
+INFOPLIST_KEY_StudyCloudContainer = $(STUDY_CLOUD_CONTAINER)
+#include? "StudyCloud.local.xcconfig"
+
+ASSETCATALOG_COMPILER_APPICON_NAME[sdk=macosx*] = StudyIcon-mac
+ASSETCATALOG_COMPILER_APPICON_NAME[sdk=iphone*] = StudyIcon-iOS

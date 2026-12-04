@@ -1,0 +1,667 @@
+import DesignSystem
+import DevConsole
+import Ingest
+import StudyCore
+import SwiftUI
+
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+
+@MainActor
+struct MaterialReviewView: View {
+    @ObservedObject private var workspace: SubjectWorkspace
+    private let material: StudyMaterial
+    private let isNew: Bool
+    private let pageWarnings: [Int: String]
+    private let onSave: () -> Void
+
+    @Environment(\.presentationMode) private var presentation
+    @Environment(\.colorScheme) private var colorScheme
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+    @AppStorage(MaterialPrompt.storageKey) private var promptTemplate = MaterialPrompt.defaultTemplate
+    @State private var blocks: [MaterialBlock]
+    @State private var selectedID: UUID
+    @State private var page: Int
+    @State private var cursor: Int?
+    @State private var panel = ReviewPanel.text
+    @State private var inspection: Inspection?
+    @State private var references: [MaterialBlock] = []
+    @State private var referencesExpanded = false
+    @State private var notification: String?
+    @State private var request: ReviewAlert?
+
+    init(
+        workspace: SubjectWorkspace, material: StudyMaterial, selectedBlockID: UUID?,
+        subjectID: UUID, isNew: Bool, pageWarnings: [Int: String] = [:], onSave: @escaping () -> Void
+    ) {
+        self.workspace = workspace
+        self.material = material
+        self.isNew = isNew
+        self.pageWarnings = pageWarnings
+        self.onSave = onSave
+        let blocks = material.blocks.isEmpty
+            ? [Self.manualBlock(onPage: 1, subjectID: subjectID)] : material.blocks
+        let selection = blocks.first { $0.id == selectedBlockID } ?? blocks[0]
+        _blocks = State(initialValue: blocks)
+        _selectedID = State(initialValue: selection.id)
+        _page = State(initialValue: selection.anchors.first?.page ?? 1)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            if isCompact {
+                Picker("Область ревью", selection: $panel) {
+                    Text("Текст").tag(ReviewPanel.text)
+                    Text("Источник").tag(ReviewPanel.source)
+                }
+                .pickerStyle(SegmentedPickerStyle())
+                .padding([.horizontal, .top])
+                if panel == .text { editor } else { source }
+            } else {
+                HStack(spacing: 0) {
+                    source.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Divider()
+                    editor.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            Divider()
+            footer
+        }
+        .background(StudyTheme.panel(for: colorScheme))
+        .alert(item: $request, content: makeAlert)
+        #if os(iOS)
+        .interactiveDismissDisabled(true)
+        #elseif os(macOS)
+        .frame(minWidth: 740, idealWidth: 1000, minHeight: 520, idealHeight: 710)
+        #endif
+    }
+
+    private var isCompact: Bool {
+        #if os(iOS)
+        return horizontalSizeClass == .compact
+        #else
+        return false
+        #endif
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(isNew ? "Ревью материала" : "Источник и блоки")
+                .font(StudyTheme.sectionTitle)
+                .accessibilityAddTraits(.isHeader)
+            Text(material.filename).font(.subheadline).foregroundColor(.secondary).lineLimit(2)
+            if !pageWarnings.isEmpty {
+                Label("Страниц с ошибкой OCR: \(pageWarnings.count). Их можно заполнить вручную.",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+            }
+        }
+        .studySectionHeader(tint: .sky)
+        .padding([.horizontal, .top])
+        .padding(.bottom, 8)
+    }
+
+    private var source: some View {
+        MaterialPageSource(
+            data: material.original, kind: material.kind, page: $page, pageCount: material.pageCount,
+            regions: selected?.anchors.filter { $0.page == page }.compactMap(\.region) ?? [],
+            warning: pageWarnings[page]
+        )
+    }
+
+    private var editor: some View {
+        VStack(spacing: 0) {
+            blockNavigator
+            Divider()
+            if let selected {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let confidence = selected.confidence {
+                            Text("Уверенность OCR: \(Int((confidence * 100).rounded()))%")
+                                .font(.subheadline).foregroundColor(.secondary)
+                        }
+                        if selected.needsReview {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label("Нужна проверка", systemImage: "exclamationmark.triangle.fill")
+                                    .font(.headline)
+                                Button("Подтвердить текст") {
+                                    editSelected { $0.needsReview = false }
+                                }
+                                .disabled(selected.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                            .padding(10)
+                            .background(StudyTheme.canvas(for: colorScheme))
+                            .cornerRadius(10)
+                        }
+                        sourceAnchors(selected)
+                        blockDetails(selected)
+                        markup(selected)
+                        if selected.kind == .problem || selected.kind == .ticket {
+                            answerEditor(selected)
+                        }
+                        if selected.kind == .ticket {
+                            ticketLinks(selected)
+                        }
+                        Button { copy(selected) } label: {
+                            Label("Скопировать для ChatGPT", systemImage: "doc.on.doc")
+                        }
+                        .disabled(selected.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .id(selected.id)
+            }
+        }
+    }
+
+    private var blockNavigator: some View {
+        let index = selectedIndex ?? 0
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button { selectBlock(at: index - 1) } label: {
+                    Image(systemName: "chevron.left").accessibilityLabel("Предыдущий блок")
+                }
+                .disabled(index == 0)
+
+                Picker("Блок", selection: Binding(get: { selectedID }, set: { select($0) })) {
+                    ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
+                        Text("\(index + 1). \(block.displayTitle)").tag(block.id)
+                    }
+                }
+                .labelsHidden()
+                .accessibilityLabel("Блок, \(index + 1) из \(blocks.count)")
+
+                Button { selectBlock(at: index + 1) } label: {
+                    Image(systemName: "chevron.right").accessibilityLabel("Следующий блок")
+                }
+                .disabled(index == blocks.count - 1)
+            }
+
+            Menu {
+                Button("Добавить блок со страницы \(page)", action: addBlock)
+                Button("Разделить у курсора", action: split)
+                    .disabled(splitParts == nil)
+                Button("Объединить со следующим блоком") { request = .merge }
+                    .disabled(neighbor == nil)
+                Button("Убрать блок…") { request = .remove }
+                    .disabled(blocks.count <= 1)
+            } label: {
+                Label("Действия с блоком", systemImage: "ellipsis.circle")
+            }
+        }
+        .padding()
+    }
+
+    private func sourceAnchors(_ block: MaterialBlock) -> some View {
+        let pages = Array(Set(block.anchors.map(\.page))).sorted()
+        return VStack(alignment: .leading, spacing: 5) {
+            ForEach(pages, id: \.self) { sourcePage in
+                Button {
+                    page = sourcePage
+                    panel = .source
+                } label: {
+                    Label("Источник · стр. \(sourcePage)", systemImage: "link")
+                }
+            }
+        }
+    }
+
+    private func blockDetails(_ block: MaterialBlock) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Тип", selection: binding(\.kind, of: block)) {
+                ForEach(MaterialBlockKind.allCases) { kind in Text(kind.title).tag(kind) }
+            }
+            Picker("Предмет", selection: binding(\.subjectID, of: block)) {
+                ForEach(workspace.subjects) { subject in Text(subject.name).tag(subject.id) }
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Тема").font(.subheadline.weight(.semibold))
+                TextField("Например, Сходимость рядов", text: binding(\.topic, of: block))
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .accessibilityLabel("Тема блока")
+            }
+        }
+    }
+
+    private func markup(_ block: MaterialBlock) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(block.kind == .ticket ? "Вопрос билета" : "Текст Markdown и LaTeX")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            MaterialMarkupEditor(text: binding(\.text, of: block), cursor: $cursor)
+                .frame(height: 175)
+                .border(Color.secondary.opacity(0.35))
+            Menu("Вставить из буфера") {
+                Button("Markdown и готовые формулы") { paste(asFormula: false) }
+                Button("LaTeX без ограничителей") { paste(asFormula: true) }
+            }
+            Text("Для формул используй $…$ в строке или $$…$$ отдельным блоком.")
+                .font(.caption).foregroundColor(.secondary)
+            Text("Предпросмотр").font(.subheadline.weight(.semibold))
+            MaterialPreview(markdown: block.text)
+                .frame(height: 190)
+        }
+    }
+
+    private func answerEditor(_ block: MaterialBlock) -> some View {
+        let label = block.kind == .ticket ? "Мои заметки" : "Мой ответ"
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(label).font(.headline).accessibilityAddTraits(.isHeader)
+            TextEditor(text: binding(\.answer, of: block))
+                .frame(minHeight: 100)
+                .border(Color.secondary.opacity(0.35))
+                .accessibilityLabel(label)
+            if block.kind == .ticket {
+                Picker("Статус", selection: binding(\.ticketStatus, of: block)) {
+                    Text(TicketStatus.notReady.title).tag(TicketStatus.notReady)
+                    Text(TicketStatus.inProgress.title).tag(TicketStatus.inProgress)
+                    Text(TicketStatus.learned.title).tag(TicketStatus.learned)
+                }
+            }
+        }
+    }
+
+    private func ticketLinks(_ ticket: MaterialBlock) -> some View {
+        let available = (blocks + references).filter {
+            $0.id != ticket.id && $0.subjectID == ticket.subjectID && $0.kind.isTicketReference
+        }
+        let unavailable = ticket.relatedBlockIDs.filter { id in !available.contains { $0.id == id } }
+        let ordered = available.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
+
+        return DisclosureGroup("Связанные материалы", isExpanded: $referencesExpanded) {
+            LazyVStack(alignment: .leading, spacing: 8) {
+                if ordered.isEmpty && unavailable.isEmpty {
+                    Text("Нет определений, теорем или доказательств для связи.")
+                        .font(.callout).foregroundColor(.secondary)
+                }
+                ForEach(ordered) { related in
+                    let isLinked = ticket.relatedBlockIDs.contains(related.id)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Toggle(isOn: Binding(get: { isLinked }, set: { link(related.id, enabled: $0) })) {
+                            Text(related.displayTitle).font(.callout).lineLimit(2)
+                        }
+                        if isLinked {
+                            Button { inspection = Inspection(block: related) } label: {
+                                Image(systemName: "eye").accessibilityLabel("Открыть связанный блок")
+                            }
+                        }
+                    }
+                }
+                ForEach(unavailable, id: \.self) { id in
+                    Button("Убрать недоступную связь") { link(id, enabled: false) }
+                }
+            }
+            .padding(.top, 8)
+        }
+        .onChange(of: referencesExpanded) { expanded in
+            if expanded { loadReferences(subjectID: ticket.subjectID) }
+        }
+        .onChange(of: ticket.subjectID) { subjectID in
+            references = []
+            inspection = nil
+            if referencesExpanded { loadReferences(subjectID: subjectID) }
+        }
+        .sheet(item: $inspection) { inspection in
+            VStack(alignment: .leading, spacing: 14) {
+                Text(inspection.block.kind.title).font(.headline)
+                MaterialPreview(markdown: inspection.block.text)
+                Button("Готово") { self.inspection = nil }.keyboardShortcut(.cancelAction)
+            }
+            .padding()
+            #if os(macOS)
+            .frame(width: 520, height: 360)
+            #endif
+        }
+    }
+
+    private var footer: some View {
+        let pending = blocks.filter(\.needsReview).count
+        return VStack(alignment: .leading, spacing: 8) {
+            if let notification {
+                Text(notification).font(.callout).foregroundColor(.primary)
+            }
+            if let saveRequirement {
+                Text(saveRequirement).font(.caption).foregroundColor(.secondary)
+            }
+            if pending > 0 {
+                Label("Требуют проверки: \(pending).", systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundColor(.secondary)
+            }
+            HStack {
+                Button("Закрыть", action: close).keyboardShortcut(.cancelAction)
+                Spacer()
+                Button(pending > 0 ? "Сохранить с пометками" : "Сохранить", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(saveRequirement != nil || (!isNew && blocks == material.blocks))
+            }
+        }
+        .padding()
+    }
+
+    private var saveRequirement: String? {
+        if blocks.contains(where: { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            return "Заполни или убери пустые блоки."
+        }
+        return nil
+    }
+
+    private var selectedIndex: Int? { blocks.firstIndex { $0.id == selectedID } }
+    private var selected: MaterialBlock? { selectedIndex.map { blocks[$0] } }
+    private var neighbor: MaterialBlock? { selectedIndex.flatMap { blocks.indices.contains($0 + 1) ? blocks[$0 + 1] : nil } }
+
+    private var splitParts: (String, String)? {
+        guard let cursor, let text = selected?.text, cursor > 0, cursor < text.utf16.count,
+              let splitRange = Range(NSRange(location: cursor, length: 0), in: text) else { return nil }
+        let before = String(text[..<splitRange.lowerBound])
+        let after = String(text[splitRange.lowerBound...])
+        guard !before.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !after.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return (before, after)
+    }
+
+    private func binding<Value>(_ path: WritableKeyPath<MaterialBlock, Value>, of snapshot: MaterialBlock) -> Binding<Value> {
+        Binding {
+            blocks.first { $0.id == snapshot.id }?[keyPath: path] ?? snapshot[keyPath: path]
+        } set: { value in
+            guard let index = blocks.firstIndex(where: { $0.id == snapshot.id }) else { return }
+            blocks[index][keyPath: path] = value
+        }
+    }
+
+    private func editSelected(_ apply: (inout MaterialBlock) -> Void) {
+        guard let index = selectedIndex else { return }
+        apply(&blocks[index])
+    }
+
+    private func selectBlock(at index: Int) {
+        guard blocks.indices.contains(index) else { return }
+        select(blocks[index].id)
+    }
+
+    private func select(_ id: UUID) {
+        selectedID = id
+        if let page = selected?.anchors.first?.page { self.page = page }
+        cursor = nil
+        notification = nil
+        referencesExpanded = false
+        references = []
+        panel = .text
+    }
+
+    private static func manualBlock(onPage page: Int, subjectID: UUID, topic: String = "") -> MaterialBlock {
+        MaterialBlock(text: "", kind: .text, anchors: [MaterialAnchor(page: page, region: nil)], subjectID: subjectID, topic: topic)
+    }
+
+    private func addBlock() {
+        guard let selected else { return }
+        let block = Self.manualBlock(onPage: page, subjectID: selected.subjectID, topic: selected.topic)
+        blocks.insert(block, at: (selectedIndex ?? (blocks.count - 1)) + 1)
+        select(block.id)
+    }
+
+    private func split() {
+        guard let (before, after) = splitParts, let index = selectedIndex else { return }
+        let block = blocks[index]
+        blocks[index].text = before
+        let second = MaterialBlock(
+            text: after, kind: block.kind, confidence: block.confidence, needsReview: block.needsReview,
+            anchors: block.anchors, subjectID: block.subjectID, topic: block.topic
+        )
+        blocks.insert(second, at: index + 1)
+        select(second.id)
+    }
+
+    private func merge() {
+        guard let index = selectedIndex, let kept = selected, let removed = neighbor else { return }
+        guard kept.subjectID == removed.subjectID else {
+            notification = "Назначь соседним блокам один предмет, чтобы объединить их."
+            return
+        }
+        guard canConsume(removed) else { return }
+
+        blocks[index].text += "\n\n" + removed.text
+        blocks[index].anchors += removed.anchors.filter { !kept.anchors.contains($0) }
+        blocks[index].confidence = [kept.confidence, removed.confidence].compactMap { $0 }.min()
+        blocks[index].needsReview = kept.needsReview || removed.needsReview
+        blocks.remove(at: index + 1)
+        cursor = nil
+        notification = nil
+    }
+
+    private func remove() {
+        guard blocks.count > 1, let index = selectedIndex, let removed = selected, canConsume(removed) else { return }
+        blocks.remove(at: index)
+        selectBlock(at: min(index, blocks.count - 1))
+    }
+
+    private func canConsume(_ block: MaterialBlock) -> Bool {
+        guard block.answer.isEmpty, block.ticketStatus == .notReady, block.relatedBlockIDs.isEmpty else {
+            notification = "У блока есть заметки, статус или связи. Сначала перенеси эти данные."
+            return false
+        }
+        do {
+            let saved = try workspace.store.materialSummaries(subjectID: block.subjectID)
+                .filter { $0.id != material.id }.flatMap(\.blocks)
+            guard !(blocks + saved).contains(where: { $0.relatedBlockIDs.contains(block.id) }) else {
+                notification = "Этот блок связан с билетом. Сначала удали связь из билета."
+                return false
+            }
+            return true
+        } catch {
+            showError(error, operation: "Не удалось проверить связи блока")
+            return false
+        }
+    }
+
+    private func link(_ id: UUID, enabled: Bool) {
+        editSelected { block in
+            if enabled && !block.relatedBlockIDs.contains(id) {
+                block.relatedBlockIDs.append(id)
+            } else if !enabled {
+                block.relatedBlockIDs.removeAll { $0 == id }
+            }
+        }
+    }
+
+    private func loadReferences(subjectID: UUID) {
+        do {
+            references = try workspace.store.materialSummaries(subjectID: subjectID)
+                .filter { $0.id != material.id }.flatMap(\.blocks)
+        } catch {
+            showError(error, operation: "Не удалось открыть связанные материалы")
+        }
+    }
+
+    private func copy(_ block: MaterialBlock) {
+        guard let subject = workspace.subject(withID: block.subjectID) else { return }
+        notification = MaterialPrompt.copy(block: block, subject: subject, template: promptTemplate)
+            ? "Запрос скопирован." : "Не удалось скопировать запрос."
+    }
+
+    private func paste(asFormula: Bool) {
+        #if os(iOS)
+        let clipboard = UIPasteboard.general.string
+        #else
+        let clipboard = NSPasteboard.general.string(forType: .string)
+        #endif
+        guard let clipboard, !clipboard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            notification = "В буфере обмена нет текста."
+            return
+        }
+        let insertion = asFormula ? "\n\n$$\n" + clipboard.trimmingCharacters(in: .whitespacesAndNewlines) + "\n$$\n\n" : clipboard
+        editSelected { block in
+            if let cursor, cursor <= block.text.utf16.count,
+               let at = Range(NSRange(location: cursor, length: 0), in: block.text)?.lowerBound {
+                block.text.insert(contentsOf: insertion, at: at)
+            } else {
+                block.text += block.text.isEmpty || asFormula ? insertion : "\n\n" + insertion
+            }
+        }
+        cursor = nil
+        notification = nil
+    }
+
+    private func save() {
+        guard saveRequirement == nil else { return }
+        do {
+            var updated = material
+            updated.blocks = blocks
+            try workspace.store.saveMaterial(updated)
+            workspace.logger.record(category: .importing, message: isNew ? "Материал сохранён" : "Материал обновлён",
+                                    details: ["страниц": String(material.pageCount), "блоков": String(blocks.count)])
+            onSave()
+            presentation.wrappedValue.dismiss()
+        } catch {
+            showError(error, operation: "Не удалось сохранить материал")
+        }
+    }
+
+    private func close() {
+        if isNew || blocks != material.blocks {
+            request = .leave
+        } else {
+            presentation.wrappedValue.dismiss()
+        }
+    }
+
+    private func showError(_ error: Error, operation: String) {
+        workspace.logger.record(category: .importing, level: .error, message: operation,
+                                details: ["ошибка": error.localizedDescription])
+        notification = operation + ". " + error.localizedDescription
+    }
+
+    private func makeAlert(_ request: ReviewAlert) -> Alert {
+        switch request {
+        case .leave:
+            return Alert(title: Text("Закрыть без сохранения?"),
+                         primaryButton: .destructive(Text("Закрыть")) { presentation.wrappedValue.dismiss() },
+                         secondaryButton: .cancel(Text("Продолжить ревью")))
+        case .remove:
+            return Alert(title: Text("Убрать выбранный блок?"), message: Text("Исходный файл останется в материале."),
+                         primaryButton: .destructive(Text("Убрать"), action: remove), secondaryButton: .cancel(Text("Отмена")))
+        case .merge:
+            return Alert(title: Text("Объединить два блока?"), message: Text("Тип и тема останутся от выбранного блока. Обе привязки к источнику сохранятся."),
+                         primaryButton: .default(Text("Объединить"), action: merge), secondaryButton: .cancel(Text("Отмена")))
+        }
+    }
+
+    private enum ReviewPanel { case source, text }
+    private enum ReviewAlert: String, Identifiable {
+        case leave, remove, merge
+        var id: String { rawValue }
+    }
+    private struct Inspection: Identifiable {
+        let block: MaterialBlock
+        var id: UUID { block.id }
+    }
+}
+
+@MainActor
+private struct MaterialPageSource: View {
+    let data: Data
+    let kind: MaterialFileKind
+    @Binding var page: Int
+    let pageCount: Int
+    let regions: [MaterialRegion]
+    let warning: String?
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var preview: CGImage?
+    @State private var failure: String?
+    @State private var request: Task<Void, Never>?
+    @State private var zoomed = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Button { page -= 1 } label: {
+                    Image(systemName: "chevron.left").accessibilityLabel("Предыдущая страница")
+                }.disabled(page <= 1)
+                Text("Страница \(page) из \(pageCount)").font(.subheadline.weight(.semibold))
+                Button { page += 1 } label: {
+                    Image(systemName: "chevron.right").accessibilityLabel("Следующая страница")
+                }.disabled(page >= pageCount)
+                Spacer()
+                Button {
+                    zoomed.toggle()
+                } label: {
+                    Image(systemName: zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass")
+                        .accessibilityLabel(zoomed ? "Уменьшить страницу" : "Увеличить страницу")
+                }.disabled(preview == nil)
+            }
+            if let warning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if let preview {
+                GeometryReader { geometry in
+                    let ratio = CGFloat(preview.width) / CGFloat(preview.height)
+                    let width = min(max(1, geometry.size.width), max(1, geometry.size.height) * ratio)
+                        * (zoomed ? 2 : 1)
+                    let height = width / ratio
+                    ScrollView([.horizontal, .vertical]) {
+                        render(preview, width: width, height: height)
+                            .frame(minWidth: geometry.size.width, minHeight: geometry.size.height)
+                    }
+                }
+            } else if let failure {
+                VStack(spacing: 8) {
+                    Text(failure)
+                    Button("Повторить", action: loadPage)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProgressView("Открываем страницу…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding()
+        .background(StudyTheme.canvas(for: colorScheme))
+        .onAppear(perform: loadPage)
+        .onChange(of: page) { _ in loadPage() }
+        .onDisappear { request?.cancel() }
+    }
+
+    private func render(_ image: CGImage, width: CGFloat, height: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            Image(decorative: image, scale: 1).resizable().frame(width: width, height: height)
+            ForEach(Array(regions.enumerated()), id: \.offset) { _, region in
+                Rectangle()
+                    .fill(Color.yellow.opacity(0.25))
+                    .overlay(Rectangle().strokeBorder(Color.orange, lineWidth: 2))
+                    .frame(width: region.width * width, height: region.height * height)
+                    .offset(x: region.x * width, y: region.y * height)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(regions.isEmpty ? "Исходная страница" : "Исходная страница с отмеченной областью блока")
+    }
+
+    private func loadPage() {
+        request?.cancel()
+        preview = nil
+        failure = nil
+        let number = page
+        let kind: ImportKind = self.kind == .pdf ? .pdf : .image
+        let bytes = data
+        request = Task {
+            do {
+                let image = try await Task.detached(priority: .userInitiated) {
+                    try MaterialImporter.preview(data: bytes, kind: kind, page: number)
+                }.value
+                if !Task.isCancelled { preview = image }
+            } catch {
+                if !Task.isCancelled { failure = error.localizedDescription }
+            }
+        }
+    }
+}

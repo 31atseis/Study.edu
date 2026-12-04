@@ -1,0 +1,295 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A1000000000000000000001E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000018 /* Assets.xcassets */; };
+		A10000000000000000000001 /* StudyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* StudyApp.swift */; };
+		A10000000000000000000002 /* StudyHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* StudyHomeView.swift */; };
+		A10000000000000000000003 /* SubjectWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* SubjectWorkspace.swift */; };
+		A10000000000000000000004 /* SubjectEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000004 /* SubjectEditor.swift */; };
+		A10000000000000000000005 /* StudyIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* StudyIntegrationTests.swift */; };
+		A10000000000000000000006 /* StudyCore in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000001 /* StudyCore */; };
+		A10000000000000000000007 /* DesignSystem in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000002 /* DesignSystem */; };
+		A10000000000000000000008 /* DevConsole in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000003 /* DevConsole */; };
+		A10000000000000000000009 /* StudyCore in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000004 /* StudyCore */; };
+		A1000000000000000000000A /* DevConsole in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000005 /* DevConsole */; };
+		A1000000000000000000000B /* MaterialLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000A /* MaterialLibraryView.swift */; };
+		A1000000000000000000000C /* MaterialReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000B /* MaterialReviewView.swift */; };
+		A1000000000000000000000D /* MaterialCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000C /* MaterialCapture.swift */; };
+		A1000000000000000000000E /* MaterialMarkupEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000D /* MaterialMarkupEditor.swift */; };
+		A1000000000000000000000F /* MaterialPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* MaterialPrompt.swift */; };
+		A10000000000000000000010 /* Ingest in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000006 /* Ingest */; };
+		A10000000000000000000011 /* ProblemLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000F; };
+		A10000000000000000000012 /* ProblemPractice.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010; };
+		A10000000000000000000013 /* ProblemEngine in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000007; };
+		A10000000000000000000014 /* StudyPracticeProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011; };
+		A10000000000000000000015 /* Review in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000008; };
+		A10000000000000000000016 /* ProblemBankView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012; };
+		A10000000000000000000017 /* ProofTrainingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013; };
+		A10000000000000000000018 /* StudyExamCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014; };
+		A10000000000000000000019 /* StudyFocusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015; };
+		A1000000000000000000001A /* CyberCourseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000016; };
+		A1000000000000000000001B /* CyberCourse in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000009; };
+		A1000000000000000000001C /* IeltsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000017; };
+		A1000000000000000000001D /* Ielts in Frameworks */ = {isa = PBXBuildFile; productRef = A9000000000000000000000A; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A20000000000000000000018 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A20000000000000000000001 /* StudyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyApp.swift; sourceTree = "<group>"; };
+		A20000000000000000000002 /* StudyHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyHomeView.swift; sourceTree = "<group>"; };
+		A20000000000000000000003 /* SubjectWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubjectWorkspace.swift; sourceTree = "<group>"; };
+		A20000000000000000000004 /* SubjectEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubjectEditor.swift; sourceTree = "<group>"; };
+		A20000000000000000000005 /* StudyIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyIntegrationTests.swift; sourceTree = "<group>"; };
+		A20000000000000000000006 /* Study.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Study.entitlements; sourceTree = "<group>"; };
+		A20000000000000000000007 /* Study.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Study.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000000000000000000008 /* StudyIntegrationTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = StudyIntegrationTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000000000000000000009 /* Study.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Study.xcconfig; sourceTree = "<group>"; };
+		A2000000000000000000000A /* MaterialLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaterialLibraryView.swift; sourceTree = "<group>"; };
+		A2000000000000000000000B /* MaterialReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaterialReviewView.swift; sourceTree = "<group>"; };
+		A2000000000000000000000C /* MaterialCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaterialCapture.swift; sourceTree = "<group>"; };
+		A2000000000000000000000D /* MaterialMarkupEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaterialMarkupEditor.swift; sourceTree = "<group>"; };
+		A2000000000000000000000E /* MaterialPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaterialPrompt.swift; sourceTree = "<group>"; };
+		A2000000000000000000000F /* ProblemLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProblemLab.swift; sourceTree = "<group>"; };
+		A20000000000000000000010 /* ProblemPractice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProblemPractice.swift; sourceTree = "<group>"; };
+		A20000000000000000000011 /* StudyPracticeProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyPracticeProgress.swift; sourceTree = "<group>"; };
+		A20000000000000000000012 /* ProblemBankView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProblemBankView.swift; sourceTree = "<group>"; };
+		A20000000000000000000013 /* ProofTrainingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProofTrainingView.swift; sourceTree = "<group>"; };
+		A20000000000000000000014 /* StudyExamCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyExamCenter.swift; sourceTree = "<group>"; };
+		A20000000000000000000015 /* StudyFocusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyFocusView.swift; sourceTree = "<group>"; };
+		A20000000000000000000016 /* CyberCourseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CyberCourseView.swift; sourceTree = "<group>"; };
+		A20000000000000000000017 /* IeltsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IeltsView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A30000000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A10000000000000000000006, A10000000000000000000007, A10000000000000000000008, A10000000000000000000010, A10000000000000000000013, A10000000000000000000015, A1000000000000000000001B, A1000000000000000000001D);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A30000000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A10000000000000000000009, A1000000000000000000000A);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A40000000000000000000001 = {
+			isa = PBXGroup;
+			children = (A40000000000000000000002, A20000000000000000000018, A40000000000000000000003, A20000000000000000000006, A20000000000000000000009, A40000000000000000000004);
+			sourceTree = "<group>";
+		};
+		A40000000000000000000002 /* Sources */ = {
+			isa = PBXGroup;
+			children = (A20000000000000000000001, A20000000000000000000002, A20000000000000000000003, A20000000000000000000004, A2000000000000000000000A, A2000000000000000000000B, A2000000000000000000000C, A2000000000000000000000D, A2000000000000000000000E, A2000000000000000000000F, A20000000000000000000010, A20000000000000000000011, A20000000000000000000012, A20000000000000000000013, A20000000000000000000014, A20000000000000000000015, A20000000000000000000016, A20000000000000000000017);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		A40000000000000000000003 /* Tests */ = {
+			isa = PBXGroup;
+			children = (A20000000000000000000005);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		A40000000000000000000004 /* Products */ = {
+			isa = PBXGroup;
+			children = (A20000000000000000000007, A20000000000000000000008);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A50000000000000000000001 /* Study */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A70000000000000000000002;
+			buildPhases = (A30000000000000000000003, A30000000000000000000001, A30000000000000000000005);
+			buildRules = ();
+			dependencies = ();
+			name = Study;
+			packageProductDependencies = (A90000000000000000000001, A90000000000000000000002, A90000000000000000000003, A90000000000000000000006, A90000000000000000000007, A90000000000000000000008, A90000000000000000000009, A9000000000000000000000A);
+			productName = Study;
+			productReference = A20000000000000000000007;
+			productType = "com.apple.product-type.application";
+		};
+		A50000000000000000000002 /* StudyIntegrationTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A70000000000000000000003;
+			buildPhases = (A30000000000000000000004, A30000000000000000000002);
+			buildRules = ();
+			dependencies = ();
+			name = StudyIntegrationTests;
+			packageProductDependencies = (A90000000000000000000004, A90000000000000000000005);
+			productName = StudyIntegrationTests;
+			productReference = A20000000000000000000008;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A60000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = NO;
+				LastSwiftUpdateCheck = 1640;
+				LastUpgradeCheck = 1640;
+			};
+			buildConfigurationList = A70000000000000000000001;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = ru;
+			hasScannedForEncodings = 0;
+			knownRegions = (ru, Base);
+			mainGroup = A40000000000000000000001;
+			packageReferences = (A80000000000000000000001, A80000000000000000000002, A80000000000000000000003, A80000000000000000000004, A80000000000000000000005, A80000000000000000000006, A80000000000000000000007, A80000000000000000000008);
+			productRefGroup = A40000000000000000000004;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (A50000000000000000000001, A50000000000000000000002);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A30000000000000000000005 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A1000000000000000000001E /* Assets.xcassets in Resources */,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A30000000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A10000000000000000000001, A10000000000000000000002, A10000000000000000000003, A10000000000000000000004, A1000000000000000000000B, A1000000000000000000000C, A1000000000000000000000D, A1000000000000000000000E, A1000000000000000000000F, A10000000000000000000011, A10000000000000000000012, A10000000000000000000014, A10000000000000000000016, A10000000000000000000017, A10000000000000000000018, A10000000000000000000019, A1000000000000000000001A, A1000000000000000000001C);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A30000000000000000000004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A10000000000000000000005);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		AA0000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MACOSX_DEPLOYMENT_TARGET = 11.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AA0000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MACOSX_DEPLOYMENT_TARGET = 11.0;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		AA0000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A20000000000000000000009 /* Study.xcconfig */;
+			buildSettings = {};
+			name = Debug;
+		};
+		AA0000000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A20000000000000000000009 /* Study.xcconfig */;
+			buildSettings = {};
+			name = Release;
+		};
+		AA0000000000000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = app.study.local.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		AA0000000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = app.study.local.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A70000000000000000000001 /* Project configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (AA0000000000000000000001, AA0000000000000000000002);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A70000000000000000000002 /* Study configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (AA0000000000000000000003, AA0000000000000000000004);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A70000000000000000000003 /* StudyIntegrationTests configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (AA0000000000000000000005, AA0000000000000000000006);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A80000000000000000000001 /* Core */ = {isa = XCLocalSwiftPackageReference; relativePath = ../Packages/Core; };
+		A80000000000000000000002 /* DesignSystem */ = {isa = XCLocalSwiftPackageReference; relativePath = ../Packages/DesignSystem; };
+		A80000000000000000000003 /* DevConsole */ = {isa = XCLocalSwiftPackageReference; relativePath = ../Packages/DevConsole; };
+		A80000000000000000000004 /* Ingest */ = {isa = XCLocalSwiftPackageReference; relativePath = ../Packages/Ingest; };
+		A80000000000000000000005 /* ProblemEngine */ = {isa = XCLocalSwiftPackageReference; relativePath = ../Packages/ProblemEngine; };
+		A80000000000000000000006 /* Review */ = {isa = XCLocalSwiftPackageReference; relativePath = ../Packages/Review; };
+		A80000000000000000000007 /* CyberCourse */ = {isa = XCLocalSwiftPackageReference; relativePath = ../Packages/CyberCourse; };
+		A80000000000000000000008 /* Ielts */ = {isa = XCLocalSwiftPackageReference; relativePath = ../Packages/Ielts; };
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A90000000000000000000001 /* StudyCore */ = {isa = XCSwiftPackageProductDependency; package = A80000000000000000000001; productName = StudyCore; };
+		A90000000000000000000002 /* DesignSystem */ = {isa = XCSwiftPackageProductDependency; package = A80000000000000000000002; productName = DesignSystem; };
+		A90000000000000000000003 /* DevConsole */ = {isa = XCSwiftPackageProductDependency; package = A80000000000000000000003; productName = DevConsole; };
+		A90000000000000000000004 /* StudyCore */ = {isa = XCSwiftPackageProductDependency; package = A80000000000000000000001; productName = StudyCore; };
+		A90000000000000000000005 /* DevConsole */ = {isa = XCSwiftPackageProductDependency; package = A80000000000000000000003; productName = DevConsole; };
+		A90000000000000000000006 /* Ingest */ = {isa = XCSwiftPackageProductDependency; package = A80000000000000000000004; productName = Ingest; };
+		A90000000000000000000007 /* ProblemEngine */ = {isa = XCSwiftPackageProductDependency; package = A80000000000000000000005; productName = ProblemEngine; };
+		A90000000000000000000008 /* Review */ = {isa = XCSwiftPackageProductDependency; package = A80000000000000000000006; productName = Review; };
+		A90000000000000000000009 /* CyberCourse */ = {isa = XCSwiftPackageProductDependency; package = A80000000000000000000007; productName = CyberCourse; };
+		A9000000000000000000000A /* Ielts */ = {isa = XCSwiftPackageProductDependency; package = A80000000000000000000008; productName = Ielts; };
+/* End XCSwiftPackageProductDependency section */
+
+	};
+	rootObject = A60000000000000000000001 /* Project object */;
+}
