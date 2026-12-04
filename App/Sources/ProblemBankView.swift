@@ -18,6 +18,8 @@ struct ProblemBankView: View {
     @State private var difficulty = 0
     @State private var input = ""
     @State private var feedback = ""
+    @State private var sourceByQuestion: [UUID: UUID] = [:]
+    @State private var sourcePreview: BankSource?
 
     var body: some View {
         VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
@@ -25,7 +27,7 @@ struct ProblemBankView: View {
                 Text("Банк задач").font(StudyTheme.sectionTitle)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Готово", action: close)
+                Button(action: close) { Image(systemName: "xmark").accessibilityLabel("Закрыть банк задач") }
             }
             .studySectionHeader(tint: .amber)
             if let active, let attempt {
@@ -54,6 +56,9 @@ struct ProblemBankView: View {
                 }
             }
         }
+        .sheet(item: $sourcePreview) { source in
+            BankSourceView(source: source)
+        }
     }
 
     private var collection: some View {
@@ -76,7 +81,7 @@ struct ProblemBankView: View {
                 Button("Случайная без повторов", action: draw).buttonStyle(StudyPrimaryAction())
                 List(filtered) { item in
                     HStack(alignment: .top) {
-                        Button { editing = item } label: {
+                        Button { start(item) } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.statement).lineLimit(2)
                                 Text(item.source).font(.caption).foregroundColor(.secondary)
@@ -87,6 +92,9 @@ struct ProblemBankView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                         }.buttonStyle(PlainButtonStyle())
+                        Button { editing = item } label: {
+                            Image(systemName: "pencil").accessibilityLabel("Изменить параметры задачи")
+                        }.buttonStyle(BorderlessButtonStyle())
                         if let previous = bank.status(for: item), previous.result == nil {
                             Button("Продолжить") { open(item, attempt: previous) }
                                 .buttonStyle(BorderlessButtonStyle())
@@ -112,6 +120,8 @@ struct ProblemBankView: View {
             Text("Сложность \(detail.difficulty) · \(item.topic.isEmpty ? "Без темы" : item.topic)")
                 .font(.headline)
             Text(item.source).font(.caption).foregroundColor(.secondary)
+            Button("Показать исходную страницу") { showSource(for: item) }
+                .disabled(sourceByQuestion[item.id] == nil)
             if item.needsReview {
                 Label("Нужна сверка с исходником", systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundColor(.secondary)
@@ -156,14 +166,18 @@ struct ProblemBankView: View {
 
     private func load() {
         do {
-            questions = try store.materialSummaries(subjectID: subject.id).flatMap { source in
+            let sources = try store.materialSummaries(subjectID: subject.id)
+            var sourceIDs: [UUID: UUID] = [:]
+            questions = sources.flatMap { source in
                 source.blocks.filter { $0.kind == .problem }.map { block in
+                    sourceIDs[block.id] = source.id
                     let pages = Set(block.anchors.map(\.page)).sorted().map(String.init).joined(separator: ", ")
                     let location = pages.isEmpty ? source.filename : source.filename + " · стр. " + pages
                     return BankQuestion(id: block.id, statement: block.text, topic: block.topic,
                                         source: location, importedAnswer: block.answer, needsReview: block.needsReview)
                 }
             }
+            sourceByQuestion = sourceIDs
             bank = try store.feature(Self.storageKey, default: QuestionBank())
         } catch { feedback = error.localizedDescription }
     }
@@ -205,6 +219,24 @@ struct ProblemBankView: View {
         feedback = ""
     }
 
+    private func start(_ item: BankQuestion) {
+        do {
+            let attempt = try update { $0.issue(item, seed: ProblemEngine.systemSeed(), at: Date()) }
+            open(item, attempt: attempt)
+        } catch { feedback = error.localizedDescription }
+    }
+
+    private func showSource(for item: BankQuestion) {
+        do {
+            guard let id = sourceByQuestion[item.id], let material = try store.material(id: id),
+                  let block = material.blocks.first(where: { $0.id == item.id }) else {
+                feedback = "Исходный материал не найден."
+                return
+            }
+            sourcePreview = BankSource(material: material, block: block)
+        } catch { feedback = error.localizedDescription }
+    }
+
     private func finish(_ result: BankResult, attempt: BankAttempt) {
         do {
             guard try update({ $0.finish(attemptID: attempt.id, result: result, at: Date()) }) else {
@@ -224,6 +256,40 @@ struct ProblemBankView: View {
         }
         bank = outcome.1
         return outcome.0
+    }
+}
+
+private struct BankSource: Identifiable {
+    let id = UUID()
+    let material: StudyCore.Material
+    let block: MaterialBlock
+}
+
+private struct BankSourceView: View {
+    let source: BankSource
+    @Environment(\.presentationMode) private var presentation
+    @State private var page: Int
+
+    init(source: BankSource) {
+        self.source = source
+        _page = State(initialValue: source.block.anchors.first?.page ?? 1)
+    }
+
+    var body: some View {
+        VStack {
+            HStack {
+                Text(source.material.filename).font(.headline).lineLimit(1)
+                Spacer()
+                Button { presentation.wrappedValue.dismiss() } label: {
+                    Image(systemName: "xmark").accessibilityLabel("Закрыть исходный материал")
+                }
+            }.padding([.horizontal, .top])
+            MaterialPageSource(data: source.material.original, kind: source.material.kind, page: $page,
+                               pageCount: source.material.pageCount,
+                               regions: source.block.anchors.filter { $0.page == page }.compactMap(\.region),
+                               warning: nil)
+        }
+        .frame(minWidth: 300, minHeight: 400)
     }
 }
 

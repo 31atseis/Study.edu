@@ -1,4 +1,5 @@
 import CloudKit
+import Security
 import DesignSystem
 import DevConsole
 import ProblemEngine
@@ -7,6 +8,10 @@ import SwiftUI
 import UniformTypeIdentifiers
 #if os(iOS)
 import UIKit
+import AuthenticationServices
+#elseif os(macOS)
+import AppKit
+import Network
 #endif
 
 @MainActor
@@ -639,8 +644,7 @@ struct StudyHomeView: View {
                         .accessibilityAddTraits(.isHeader)
                 }
                 Spacer()
-                Button("Готово") { activeSheet = nil }
-                    .keyboardShortcut(.cancelAction)
+                StudyCloseButton { activeSheet = nil }
             }
             .studySectionHeader(tint: .violet)
             .padding([.horizontal, .top])
@@ -787,6 +791,7 @@ private struct StudyBackupControls: View {
     @State private var cloudComparison: CloudComparison?
     @State private var cloudBusy = false
     @State private var confirmsPublish = false
+    @StateObject private var googleAccount = StudyGoogleAccount()
 
     private var recoveryURL: URL {
         get throws {
@@ -813,6 +818,18 @@ private struct StudyBackupControls: View {
             }
             Divider()
             cloudControls
+            Divider()
+            Text("Google Drive").font(.headline)
+            if googleAccount.isConnected {
+                Text("Авторизация сохранена").font(.footnote).foregroundColor(.secondary)
+                Button("Отключить Google") { googleAccount.disconnect() }
+            } else {
+                Button(googleAccount.busy ? "Подключение…" : "Подключить Google") { googleAccount.connect() }
+                    .disabled(googleAccount.busy)
+                if googleAccount.busy { Button("Отменить вход") { googleAccount.cancelConnect() } }
+            }
+            Text("Синхронизация файлов ещё не подключена.").font(.footnote).foregroundColor(.secondary)
+            if let error = googleAccount.message { Text(error).font(.footnote).foregroundColor(.secondary) }
             if let status {
                 Text(status).font(.footnote).foregroundColor(.secondary)
             }
@@ -1004,3 +1021,294 @@ private struct StudyBackupControls: View {
         catch { status = error.localizedDescription }
     }
 }
+
+
+@MainActor
+private final class StudyGoogleAccount: NSObject, ObservableObject {
+    @Published private(set) var busy = false
+    @Published private(set) var isConnected = false
+    @Published private(set) var message: String?
+    #if os(macOS)
+    private var listener: GoogleLoopbackListener?
+    #else
+    private var webSession: ASWebAuthenticationSession?
+    #endif
+    private var authorizationID: UUID?
+    private let service = "app.study.google-drive.oauth"
+    private let account = "refresh-token"
+
+    override init() {
+        super.init()
+        isConnected = refreshToken() != nil
+    }
+
+    func connect() {
+        guard !busy else { return }
+        #if os(macOS)
+        guard let clientID = Bundle.main.object(forInfoDictionaryKey: "StudyGoogleClientID") as? String else {
+            message = "Не настроен Google Client ID."
+            return
+        }
+        do {
+            let server = try GoogleLoopbackListener()
+            listener = server
+            let authorizationID = UUID()
+            self.authorizationID = authorizationID
+            busy = true
+            message = nil
+            server.start { [weak self, weak server] port in
+                guard let self, let server, self.listener === server, self.authorizationID == authorizationID else { return }
+                do {
+                    let request = try GoogleOAuthRequest(clientID: clientID, loopbackPort: port)
+                    server.onCallback = { [weak self] url in
+                        guard let self, self.authorizationID == authorizationID else { return false }
+                        do {
+                            let code = try request.authorizationCode(from: url)
+                            self.listener?.cancel()
+                            self.listener = nil
+                            Task { @MainActor in
+                                defer {
+                                    if self.authorizationID == authorizationID {
+                                        self.busy = false
+                                        self.authorizationID = nil
+                                    }
+                                }
+                                do {
+                                    let client = GoogleOAuthTokenClient(transport: Self.transport)
+                                    let tokens = try await client.exchange(code: code, request: request, clientID: clientID)
+                                    guard self.authorizationID == authorizationID else { return }
+                                    guard let token = tokens.refreshToken, !token.isEmpty else {
+                                        self.message = "Google не выдал токен для повторного входа."
+                                        return
+                                    }
+                                    try self.storeRefreshToken(token)
+                                    self.isConnected = true
+                                    self.message = nil
+                                } catch {
+                                    if self.authorizationID == authorizationID {
+                                        self.message = "Не удалось завершить авторизацию Google. Проверьте настройки OAuth."
+                                    }
+                                }
+                            }
+                            return true
+                        } catch GoogleOAuthError.authorizationDenied {
+                            self.listener?.cancel()
+                            self.listener = nil
+                            self.busy = false
+                            self.authorizationID = nil
+                            self.message = "Доступ к Google не предоставлен."
+                            return true
+                        } catch { return false }
+                    }
+                    guard NSWorkspace.shared.open(request.authorizationURL) else {
+                        throw GoogleOAuthError.invalidCallback
+                    }
+                } catch {
+                    server.cancel()
+                    self.listener = nil
+                    self.busy = false
+                    self.authorizationID = nil
+                    self.message = "Не удалось открыть авторизацию Google."
+                }
+            } onFailure: { [weak self] in
+                guard let self, self.authorizationID == authorizationID else { return }
+                self.listener = nil
+                self.busy = false
+                self.authorizationID = nil
+                self.message = "Не удалось получить ответ от Google. Повторите вход."
+            }
+        } catch {
+            message = "Не удалось открыть локальный канал авторизации."
+        }
+        #else
+        guard let clientID = Bundle.main.object(forInfoDictionaryKey: "StudyGoogleClientID") as? String else {
+            message = "Не настроен Google Client ID."
+            return
+        }
+        do {
+            let request = try GoogleOAuthRequest(clientID: clientID)
+            guard let scheme = URL(string: request.redirectURI)?.scheme else { throw GoogleOAuthError.invalidCallback }
+            let token = UUID()
+            authorizationID = token
+            busy = true
+            message = nil
+            let session = ASWebAuthenticationSession(url: request.authorizationURL, callbackURLScheme: scheme) { [weak self] url, _ in
+                Task { @MainActor in
+                    guard let self, self.authorizationID == token else { return }
+                    defer { if self.authorizationID == token { self.busy = false; self.authorizationID = nil; self.webSession = nil } }
+                    do {
+                        guard let url else { throw GoogleOAuthError.authorizationDenied }
+                        let code = try request.authorizationCode(from: url)
+                        let credentials = try await GoogleOAuthTokenClient(transport: Self.transport)
+                            .exchange(code: code, request: request, clientID: clientID)
+                        guard self.authorizationID == token else { return }
+                        guard let refresh = credentials.refreshToken, !refresh.isEmpty else { throw GoogleOAuthError.authorizationDenied }
+                        try self.storeRefreshToken(refresh)
+                        self.isConnected = true
+                    } catch {
+                        if self.authorizationID == token { self.message = "Не удалось завершить вход Google. Проверьте настройки OAuth и повторите попытку." }
+                    }
+                }
+            }
+            session.presentationContextProvider = self
+            webSession = session
+            guard session.start() else { throw GoogleOAuthError.authorizationDenied }
+        } catch {
+            webSession = nil
+            authorizationID = nil
+            busy = false
+            message = "Не удалось открыть авторизацию Google."
+        }
+        #endif
+    }
+
+    func cancelConnect() {
+        authorizationID = nil
+        #if os(macOS)
+        listener?.cancel()
+        listener = nil
+        #else
+        webSession?.cancel()
+        webSession = nil
+        #endif
+        busy = false
+        message = "Вход отменён."
+    }
+
+    func disconnect() {
+        let status = SecItemDelete(keychainQuery() as CFDictionary)
+        if status == errSecSuccess || status == errSecItemNotFound {
+            isConnected = false
+            message = nil
+        } else {
+            message = "Не удалось удалить токен из Связки ключей."
+        }
+    }
+
+    private func keychainQuery() -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service, kSecAttrAccount as String: account]
+    }
+
+    private func refreshToken() -> String? {
+        var query = keychainQuery()
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func storeRefreshToken(_ token: String) throws {
+        let query = keychainQuery()
+        let values = [kSecValueData as String: Data(token.utf8)]
+        let status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = query
+            item[kSecValueData as String] = Data(token.utf8)
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw GoogleOAuthError.authorizationDenied }
+        } else if status != errSecSuccess {
+            throw GoogleOAuthError.authorizationDenied
+        }
+    }
+
+    nonisolated private static func transport(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        try await withCheckedThrowingContinuation { continuation in
+            URLSession.shared.dataTask(with: request) { data, response, error in
+                if let error { continuation.resume(throwing: error) }
+                else if let data, let response { continuation.resume(returning: (data, response)) }
+                else { continuation.resume(throwing: GoogleOAuthError.invalidCallback) }
+            }.resume()
+        }
+    }
+}
+
+#if os(iOS)
+extension StudyGoogleAccount: ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).first(where: \.isKeyWindow) ?? ASPresentationAnchor()
+    }
+}
+#endif
+
+#if os(macOS)
+/// Receives the OAuth response only on the local IPv4 loopback interface.
+@MainActor
+private final class GoogleLoopbackListener {
+    var onCallback: ((URL) -> Bool)?
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "app.study.google-oauth-loopback")
+    private var timeout: DispatchWorkItem?
+    private var port: UInt16 = 0
+
+    init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+    }
+
+    func start(onReady: @escaping (UInt16) -> Void, onFailure: @escaping () -> Void) {
+        let listener = self.listener
+        listener.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .ready:
+                guard let port = listener.port?.rawValue else { return }
+                DispatchQueue.main.async { self?.port = port; onReady(port) }
+            case .failed:
+                DispatchQueue.main.async { self?.cancel(); onFailure() }
+            default: break
+            }
+        }
+        let queue = self.queue
+        listener.newConnectionHandler = { [weak self] connection in
+            connection.start(queue: queue)
+            self?.receive(connection, buffer: Data())
+        }
+        let timeout = DispatchWorkItem { [weak self] in self?.cancel(); onFailure() }
+        self.timeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 180, execute: timeout)
+        listener.start(queue: queue)
+    }
+
+    nonisolated private func receive(_ connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] chunk, _, complete, error in
+            var data = buffer
+            if let chunk { data.append(chunk) }
+            guard data.count <= 16384, error == nil else { connection.cancel(); return }
+            guard data.range(of: Data("\r\n\r\n".utf8)) != nil else {
+                if complete { connection.cancel() } else { self?.receive(connection, buffer: data) }
+                return
+            }
+            guard let firstLine = String(data: data, encoding: .utf8)?.components(separatedBy: "\r\n").first else {
+                connection.cancel(); return
+            }
+            let parts = firstLine.split(separator: " ")
+            guard parts.count == 3, parts[0] == "GET", parts[1].hasPrefix("/oauth2redirect?") else {
+                connection.cancel(); return
+            }
+            let target = String(parts[1])
+            DispatchQueue.main.async {
+                guard let self, let url = URL(string: "http://127.0.0.1:\(self.port)" + target) else {
+                    connection.cancel(); return
+                }
+                let accepted = self.onCallback?(url) ?? false
+                let body = accepted ? "You can return to Study." : "Invalid authorization response."
+                let status = accepted ? "200 OK" : "400 Bad Request"
+                let reply = "HTTP/1.1 \(status)\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+    }
+
+    func cancel() {
+        timeout?.cancel()
+        timeout = nil
+        listener.stateUpdateHandler = nil
+        listener.newConnectionHandler = nil
+        listener.cancel()
+    }
+}
+#endif

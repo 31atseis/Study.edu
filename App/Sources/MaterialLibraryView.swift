@@ -1,6 +1,8 @@
 import DesignSystem
 import DevConsole
 import Ingest
+import ProblemEngine
+import Review
 import StudyCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -22,7 +24,7 @@ struct MaterialLibraryView: View {
     @State private var activeSheet: LibrarySheet?
     @State private var showsFileImporter = false
     @State private var importing = false
-    @State private var failure: Failure?
+    @State private var alert: LibraryAlert?
     #if os(iOS)
     @State private var pendingCapture: Result<MaterialCaptureAsset, Error>?
     #endif
@@ -43,9 +45,15 @@ struct MaterialLibraryView: View {
                         .font(StudyTheme.sectionTitle)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
-                    Button("Готово", action: onClose)
+                    StudyCloseButton(action: onClose)
                 }
-                importMenu
+                HStack {
+                    importMenu
+                    if !materials.isEmpty {
+                        Spacer()
+                        Button("Удалить все материалы…") { alert = .deleteAll }
+                    }
+                }
             }
             .studySectionHeader(tint: .sky)
             .padding()
@@ -80,13 +88,26 @@ struct MaterialLibraryView: View {
         .onReceive(NotificationCenter.default.publisher(for: Self.didSave)) { _ in refresh() }
         .fileImporter(
             isPresented: $showsFileImporter,
-            allowedContentTypes: [.image, .pdf] + [UTType(filenameExtension: "docx")].compactMap { $0 },
+            allowedContentTypes: [.image, .pdf] + ["docx", "pptx"].compactMap { UTType(filenameExtension: $0) },
             allowsMultipleSelection: false,
             onCompletion: handleSelectedFile
         )
         .sheet(item: $activeSheet, onDismiss: resumeCapture, content: sheetContent)
-        .alert(item: $failure) { failure in
-            Alert(title: Text(failure.title), message: Text(failure.message), dismissButton: .default(Text("Закрыть")))
+        .alert(item: $alert) { item in
+            switch item {
+            case let .failure(failure):
+                return Alert(title: Text(failure.title), message: Text(failure.message), dismissButton: .default(Text("Закрыть")))
+            case let .deleteOne(id, name):
+                return Alert(title: Text("Удалить материал?"),
+                             message: Text("«\(name)» и все его блоки будут удалены из всех предметов. Исходный файл в папке останется."),
+                             primaryButton: .destructive(Text("Удалить")) { delete(ids: [id]) },
+                             secondaryButton: .cancel())
+            case .deleteAll:
+                return Alert(title: Text("Удалить все материалы?"),
+                             message: Text("Материалы и их блоки будут удалены из всех предметов. Файлы в папках останутся."),
+                             primaryButton: .destructive(Text("Удалить все")) { delete(ids: nil) },
+                             secondaryButton: .cancel())
+            }
         }
     }
 
@@ -128,20 +149,24 @@ struct MaterialLibraryView: View {
                                 symbol: "magnifyingglass", tint: .sky)
             } else {
                 List(sources, id: \.id) { material in
-                    Button { open(materialID: material.id) } label: {
-                        HStack(spacing: StudyTheme.rowSpacing) {
-                            StudyBadge(symbol: material.kind == .pdf ? "doc.text.fill" : "photo.fill", tint: .violet)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(material.filename).font(.headline)
-                                Text("Страниц: \(material.pageCount) · Блоков: \(material.blocks.count)")
-                                    .font(.caption).foregroundColor(.secondary)
+                    HStack {
+                        Button { open(materialID: material.id) } label: {
+                            HStack(spacing: StudyTheme.rowSpacing) {
+                                StudyBadge(symbol: material.kind == .image ? "photo.fill" : "doc.text.fill", tint: .violet)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(material.filename).font(.headline)
+                                    Text("Страниц: \(material.pageCount) · Блоков: \(material.blocks.count)")
+                                        .font(.caption).foregroundColor(.secondary)
+                                }
                             }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .padding(.vertical, 4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .padding(.vertical, 4)
+                        }.buttonStyle(StudyPressStyle())
+                        Button { alert = .deleteOne(material.id, material.filename) } label: {
+                            Image(systemName: "trash").accessibilityLabel("Удалить \(material.filename)")
+                        }.buttonStyle(PlainButtonStyle())
                     }
-                    .buttonStyle(StudyPressStyle())
                 }
             }
         } else {
@@ -297,7 +322,7 @@ struct MaterialLibraryView: View {
                 workspace.logger.record(category: .importing, message: "Распознавание завершено", details: details)
 
                 let material = StudyMaterial(
-                    filename: document.filename, kind: document.kind == .pdf ? .pdf : .image,
+                    filename: document.filename, kind: MaterialFileKind(rawValue: document.kind.rawValue) ?? .image,
                     pageCount: document.pages.count, original: document.original, blocks: blocks
                 )
                 activeSheet = .review(material, nil, true, warnings)
@@ -307,12 +332,41 @@ struct MaterialLibraryView: View {
         }
     }
 
+    private func delete(ids: Set<UUID>?) {
+        do {
+            let count = try workspace.store.deleteMaterials(ids: ids) { removed, features in
+                let decoder = JSONDecoder()
+                let encoder = JSONEncoder()
+                if let payload = features[ProblemBankView.storageKey] {
+                    var bank = try decoder.decode(QuestionBank.self, from: payload)
+                    bank.removeQuestions(withIDs: removed)
+                    features[ProblemBankView.storageKey] = try encoder.encode(bank)
+                }
+                for (key, payload) in features {
+                    if key.hasPrefix("proofs.v1.") {
+                        var proofs = try decoder.decode([ProofPlan].self, from: payload)
+                        proofs.removeAll { $0.source.map { removed.contains($0.blockID) } ?? false }
+                        features[key] = try encoder.encode(proofs)
+                    } else if key.hasPrefix("exam-practice.v1.") {
+                        let exam = try decoder.decode(ExamSession?.self, from: payload)
+                        if let exam, exam.tickets.contains(where: { removed.contains($0.id) }) {
+                            features[key] = try encoder.encode(Optional<ExamSession>.none)
+                        }
+                    }
+                }
+            }
+            workspace.logger.record(category: .importing, message: "Материалы удалены", details: ["количество": String(count)])
+            NotificationCenter.default.post(name: Self.didSave, object: nil)
+            refresh()
+        } catch { report(error, title: "Не удалось удалить материалы") }
+    }
+
     private func report(_ error: Error, title: String) {
         workspace.logger.record(
             category: .importing, level: .error, message: title,
             details: ["ошибка": error.localizedDescription]
         )
-        failure = Failure(title: title, message: error.localizedDescription)
+        alert = .failure(Failure(title: title, message: error.localizedDescription))
     }
 
     #if os(iOS)
@@ -377,6 +431,20 @@ struct MaterialLibraryView: View {
             switch self {
             case .missingMaterial: return "Источник больше недоступен."
             case .missingSubject: return "Выбранный предмет больше недоступен."
+            }
+        }
+    }
+
+    private enum LibraryAlert: Identifiable {
+        case failure(Failure)
+        case deleteOne(UUID, String)
+        case deleteAll
+
+        var id: String {
+            switch self {
+            case let .failure(failure): return failure.id.uuidString
+            case let .deleteOne(id, _): return id.uuidString
+            case .deleteAll: return "delete-all"
             }
         }
     }

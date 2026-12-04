@@ -5,6 +5,17 @@ import ProblemEngine
 import StudyCore
 import SwiftUI
 
+struct StudyCloseButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark").accessibilityLabel("Закрыть")
+        }
+        .keyboardShortcut(.cancelAction)
+    }
+}
+
 struct ProblemLab: View {
     let store: StudyStore
     let close: () -> Void
@@ -27,11 +38,12 @@ struct ProblemLab: View {
     private var difficulties: [Int] { Array(template?.difficulties ?? 1...5) }
 
     var body: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Лаборатория").font(.title2.bold())
                 Spacer()
-                Button("Готово", action: close)
+                Button(action: close) { Image(systemName: "xmark").accessibilityLabel("Закрыть лабораторию") }
             }
             Picker("Шаблон", selection: $templateID) {
                 ForEach(templates, id: \.id) { item in
@@ -63,12 +75,15 @@ struct ProblemLab: View {
                 }
                 #endif
                 MaterialPreview(markdown: ProblemPresentation.statement(selected) + ProblemPresentation.solution(selected))
+                    .frame(minHeight: 300)
                 Text(selected.fingerprint).font(.caption2).foregroundColor(.secondary).lineLimit(2)
             } else {
                 Spacer()
             }
         }
         .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        }
         #if os(macOS)
         .frame(minWidth: 620, minHeight: 540)
         #endif
@@ -195,7 +210,23 @@ enum ProblemPresentation {
             let language = problem.subject == .c ? "c" : "text"
             return problem.statementLaTeX + "\n\n```" + language + "\n" + source + "\n```"
         }
-        return formula(problem.statementLaTeX)
+        let questions: [String: String] = [
+            "linear.det2": "Вычислите определитель матрицы.",
+            "linear.solve2": "Решите систему и укажите значения x и y.",
+            "linear.square": "Вычислите квадрат матрицы.",
+            "linear.traceProduct": "Найдите след произведения матриц A и B.",
+            "linear.vectorCombination": "Найдите указанную линейную комбинацию векторов.",
+            "calculus.derivative": "Найдите производную функции.",
+            "calculus.limit": "Вычислите предел.",
+            "calculus.integral": "Вычислите определённый интеграл.",
+            "calculus.extremum": "Найдите координату x точки экстремума функции.",
+            "calculus.series": "Найдите сумму бесконечного ряда.",
+            "algorithms.bfs": "Запишите порядок обхода графа в ширину.",
+            "algorithms.dfs": "Запишите порядок обхода графа в глубину.",
+            "algorithms.dijkstra": "Найдите кратчайшие расстояния от начальной вершины до всех вершин."
+        ]
+        let question = questions[problem.templateID].map { $0 + "\n\n" } ?? ""
+        return question + formula(problem.statementLaTeX)
     }
 
     static func solution(_ problem: Problem) -> String {

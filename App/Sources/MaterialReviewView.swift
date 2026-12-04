@@ -6,8 +6,10 @@ import SwiftUI
 
 #if os(iOS)
 import UIKit
+import QuickLook
 #elseif os(macOS)
 import AppKit
+import Quartz
 #endif
 
 @MainActor
@@ -34,6 +36,8 @@ struct MaterialReviewView: View {
     @State private var referencesExpanded = false
     @State private var notification: String?
     @State private var request: ReviewAlert?
+    @State private var processingPage = false
+    @State private var pageDraft: PageDraft?
 
     init(
         workspace: SubjectWorkspace, material: StudyMaterial, selectedBlockID: UUID?,
@@ -76,6 +80,41 @@ struct MaterialReviewView: View {
         }
         .background(StudyTheme.panel(for: colorScheme))
         .alert(item: $request, content: makeAlert)
+        .sheet(item: $pageDraft) { draft in
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Повторное распознавание · стр. \(draft.page)").font(.headline)
+                Text("Сравните предложение с выбранным блоком. Изменения сохранятся после нажатия «Сохранить».")
+                    .font(.caption).foregroundColor(.secondary)
+                if let original = blocks.first(where: { $0.id == draft.targetID }) {
+                    Text("Выбранный блок").font(.caption.weight(.semibold))
+                    Text(original.text).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                List(draft.blocks) { block in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(block.text).frame(maxWidth: .infinity, alignment: .leading)
+                        HStack {
+                            Button("Добавить отдельно") {
+                                blocks.append(block)
+                                selectedID = block.id
+                                page = draft.page
+                                pageDraft?.blocks.removeAll { $0.id == block.id }
+                            }
+                            Button("Обновить выбранный текст") {
+                                guard let index = blocks.firstIndex(where: { $0.id == draft.targetID }) else { return }
+                                blocks[index].applyRecognizedText(block.text, confidence: block.confidence,
+                                                                  needsReview: block.needsReview)
+                                selectedID = draft.targetID
+                                page = draft.page
+                                pageDraft = nil
+                            }
+                        }
+                    }.padding(.vertical, 4)
+                }
+                Button("Готово") { pageDraft = nil }
+            }
+            .padding()
+            .frame(minWidth: 300, minHeight: 300)
+        }
         #if os(iOS)
         .interactiveDismissDisabled(true)
         #elseif os(macOS)
@@ -198,6 +237,8 @@ struct MaterialReviewView: View {
             }
 
             Menu {
+                Button(processingPage ? "Распознаём страницу…" : "Распознать страницу заново", action: reprocessPage)
+                    .disabled(processingPage)
                 Button("Добавить блок со страницы \(page)", action: addBlock)
                 Button("Разделить у курсора", action: split)
                     .disabled(splitParts == nil)
@@ -539,6 +580,55 @@ struct MaterialReviewView: View {
         notification = nil
     }
 
+    private struct PageDraft: Identifiable {
+        let id = UUID()
+        let page: Int
+        let targetID: UUID
+        var blocks: [MaterialBlock]
+    }
+
+    private func reprocessPage() {
+        guard let current = selected else { return }
+        let number = page
+        let subjectID = current.subjectID
+        let topic = current.topic
+        let data = material.original
+        let kind = ImportKind(rawValue: material.kind.rawValue) ?? .image
+        let isLecture = material.filename.range(of: #"^(?:lec(?:ture)?|лекци[яи])[- _]?[0-9]"#,
+                                               options: [.regularExpression, .caseInsensitive]) != nil
+        processingPage = true
+        Task {
+            defer { processingPage = false }
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try MaterialImporter.readPage(data: data, kind: kind, page: number,
+                                                  numberedItemsAreProblems: !isLecture)
+                }.value
+                if let failure = result.ocrFailure {
+                    notification = failure
+                    return
+                }
+                let proposed = result.blocks.map { block in
+                    let region = block.region.map {
+                        MaterialRegion(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height)
+                    }
+                    return MaterialBlock(text: block.text,
+                                         kind: MaterialBlockKind(rawValue: block.kind.rawValue) ?? .text,
+                                         confidence: block.confidence, needsReview: block.needsReview,
+                                         anchors: [MaterialAnchor(page: number, region: region)],
+                                         subjectID: subjectID, topic: topic)
+                }
+                if proposed.isEmpty {
+                    notification = "На странице не найдено текста."
+                } else {
+                    pageDraft = PageDraft(page: number, targetID: current.id, blocks: proposed)
+                }
+            } catch {
+                showError(error, operation: "Не удалось распознать страницу")
+            }
+        }
+    }
+
     private func save() {
         guard saveRequirement == nil else { return }
         do {
@@ -595,7 +685,7 @@ struct MaterialReviewView: View {
 }
 
 @MainActor
-private struct MaterialPageSource: View {
+struct MaterialPageSource: View {
     let data: Data
     let kind: MaterialFileKind
     @Binding var page: Int
@@ -605,6 +695,9 @@ private struct MaterialPageSource: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var preview: CGImage?
+    @State private var contentViewport: CGRect?
+    @State private var originalPresentation: PresentationFile?
+    @State private var presentationFailure = false
     @State private var failure: String?
     @State private var request: Task<Void, Never>?
     @State private var zoom = SourceZoom.width
@@ -612,7 +705,18 @@ private struct MaterialPageSource: View {
     private enum SourceZoom: String, CaseIterable {
         case page = "Страница"
         case width = "По ширине"
+        case content = "По содержимому"
         case enlarged = "Увеличить"
+    }
+
+    init(data: Data, kind: MaterialFileKind, page: Binding<Int>, pageCount: Int,
+         regions: [MaterialRegion], warning: String?) {
+        self.data = data
+        self.kind = kind
+        self._page = page
+        self.pageCount = pageCount
+        self.regions = regions
+        self.warning = warning
     }
 
     var body: some View {
@@ -637,6 +741,14 @@ private struct MaterialPageSource: View {
                     Image(systemName: "magnifyingglass").accessibilityLabel("Масштаб страницы")
                 }.disabled(preview == nil)
             }
+            if kind == .pptx {
+                HStack {
+                    Text("Текст слайда. Для оформления откройте оригинал.")
+                        .font(.caption).foregroundColor(.secondary)
+                    Spacer()
+                    Button("Открыть презентацию") { openPresentation() }
+                }
+            }
             if let warning {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
@@ -645,13 +757,18 @@ private struct MaterialPageSource: View {
 
             if let preview {
                 GeometryReader { geometry in
-                    let ratio = CGFloat(preview.width) / CGFloat(preview.height)
+                    let viewport = zoom == .content ? (contentViewport ?? CGRect(x: 0, y: 0, width: 1, height: 1)) : CGRect(x: 0, y: 0, width: 1, height: 1)
+                    let ratio = CGFloat(preview.width) * viewport.width / (CGFloat(preview.height) * viewport.height)
                     let available = max(1, geometry.size.width)
                     let width = zoom == .page ? min(available, max(1, geometry.size.height) * ratio)
                         : available * (zoom == .enlarged ? 1.7 : 1)
                     let height = width / ratio
                     ScrollView([.horizontal, .vertical], showsIndicators: false) {
-                        render(preview, width: width, height: height)
+                        render(preview, width: width / viewport.width, height: height / viewport.height)
+                            .offset(x: -viewport.minX * width / viewport.width,
+                                    y: -viewport.minY * height / viewport.height)
+                            .frame(width: width, height: height, alignment: .topLeading)
+                            .clipped()
                             .frame(minWidth: geometry.size.width, alignment: .topLeading)
                     }
                 }
@@ -670,6 +787,34 @@ private struct MaterialPageSource: View {
         .onAppear(perform: loadPage)
         .onChange(of: page) { _ in loadPage() }
         .onDisappear { request?.cancel() }
+        .sheet(item: $originalPresentation) { file in
+            VStack {
+                HStack {
+                    Spacer()
+                    Button("Закрыть") { originalPresentation = nil }
+                }.padding()
+                OriginalPresentationView(url: file.url)
+            }
+            .frame(minWidth: 300, minHeight: 400)
+            .onDisappear { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+        }
+        .alert(isPresented: $presentationFailure) {
+            Alert(title: Text("Не удалось открыть оригинал презентации"), dismissButton: .default(Text("OK")))
+        }
+    }
+
+    private func openPresentation() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            let url = directory.appendingPathComponent("presentation.pptx")
+            try data.write(to: url, options: .atomic)
+            originalPresentation = PresentationFile(url: url)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            presentationFailure = true
+        }
     }
 
     private func render(_ image: CGImage, width: CGFloat, height: CGFloat) -> some View {
@@ -690,19 +835,55 @@ private struct MaterialPageSource: View {
     private func loadPage() {
         request?.cancel()
         preview = nil
+        contentViewport = nil
         failure = nil
         let number = page
-        let kind: ImportKind = self.kind == .pdf ? .pdf : .image
+        let kind = ImportKind(rawValue: self.kind.rawValue) ?? .image
         let bytes = data
         request = Task {
             do {
-                let image = try await Task.detached(priority: .userInitiated) {
-                    try MaterialImporter.preview(data: bytes, kind: kind, page: number)
+                let result = try await Task.detached(priority: .userInitiated) {
+                    let image = try MaterialImporter.preview(data: bytes, kind: kind, page: number)
+                    return (image, MaterialImporter.contentViewport(in: image))
                 }.value
-                if !Task.isCancelled { preview = image }
+                if !Task.isCancelled { preview = result.0; contentViewport = result.1 }
             } catch {
                 if !Task.isCancelled { failure = error.localizedDescription }
             }
         }
     }
 }
+
+private struct PresentationFile: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
+#if os(macOS)
+private struct OriginalPresentationView: NSViewRepresentable {
+    let url: URL
+    func makeNSView(context: Context) -> QLPreviewView {
+        let view = QLPreviewView(frame: .zero, style: .normal)!
+        view.previewItem = url as NSURL
+        return view
+    }
+    func updateNSView(_ view: QLPreviewView, context: Context) { view.previewItem = url as NSURL }
+}
+#else
+private struct OriginalPresentationView: UIViewControllerRepresentable {
+    let url: URL
+    func makeCoordinator() -> Coordinator { Coordinator(url: url) }
+    func makeUIViewController(context: Context) -> QLPreviewController {
+        let controller = QLPreviewController()
+        controller.dataSource = context.coordinator
+        return controller
+    }
+    func updateUIViewController(_ controller: QLPreviewController, context: Context) {}
+    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+        let url: URL
+        init(url: URL) { self.url = url }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as NSURL }
+    }
+}
+#endif

@@ -26,7 +26,7 @@ struct StudyFocusView: View {
                 HStack {
                     Text("Учебный план").font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
                     Spacer()
-                    Button("Готово", action: close)
+                    StudyCloseButton(action: close)
                 }
                 .studySectionHeader(tint: .coral)
                 StudyFocusTimer(store: store, initiallyExpanded: true)

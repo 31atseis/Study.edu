@@ -42,7 +42,7 @@ struct StudyExamCenter: View {
             HStack {
                 Text(section.rawValue).font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Готово", action: close)
+                StudyCloseButton(action: close)
             }
             .studySectionHeader(tint: .violet)
             Picker("Раздел", selection: $section) {

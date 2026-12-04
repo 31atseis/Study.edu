@@ -41,7 +41,7 @@ struct IeltsView: View {
                 Text("IELTS").font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
                     .studySectionHeader(tint: .coral)
                 Spacer()
-                Button("Готово", action: close)
+                StudyCloseButton(action: close)
             }
             if let attempt {
                 practice(attempt)

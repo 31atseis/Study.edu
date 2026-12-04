@@ -38,6 +38,7 @@ struct ProblemPractice: View {
     private var available: [any ProblemTemplate] { templates.filter { $0.subject == subject } }
 
     var body: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Практика").font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
@@ -46,7 +47,7 @@ struct ProblemPractice: View {
                 Button(focusMode ? "Выйти из фокуса" : "Фокус") { focusMode.toggle() }
                     .keyboardShortcut("f", modifiers: [.command, .shift])
                 #endif
-                Button("Готово", action: close)
+                StudyCloseButton(action: close)
             }
             .studySectionHeader(tint: .lime)
             StudyFocusTimer(store: store)
@@ -87,6 +88,8 @@ struct ProblemPractice: View {
             }
         }
         .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        }
         #if os(macOS)
         .frame(minWidth: 620, minHeight: 500)
         #endif

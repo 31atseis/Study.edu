@@ -30,7 +30,7 @@ struct CyberCourseView: View {
                 Text("ИБ и CTF").font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
                     .studySectionHeader(tint: .teal)
                 Spacer()
-                Button("Готово", action: close)
+                StudyCloseButton(action: close)
             }
             Picker("Язык", selection: $russian) {
                 Text("EN").tag(false)
