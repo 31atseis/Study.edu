@@ -131,14 +131,7 @@ public struct StudyPrimaryAction: ButtonStyle {
 }
 
 public extension StudyTheme {
-    static func sectionGradient(for scheme: ColorScheme, tint: StudyTint) -> LinearGradient {
-        let colors = scheme == .dark
-            ? [tint.color.opacity(0.25), StudyTint.violet.color.opacity(0.14), panel(for: scheme)]
-            : [tint.color.opacity(0.58), StudyTint.violet.color.opacity(0.28), StudyTint.coral.color.opacity(0.24)]
-        return LinearGradient(gradient: Gradient(colors: colors), startPoint: .topTrailing, endPoint: .bottomLeading)
-    }
-
-    static var sectionTitle: Font { .system(.title2, design: .default).weight(.black) }
+    static var sectionTitle: Font { .system(.title, design: .serif).weight(.semibold) }
 }
 
 public extension View {
@@ -148,18 +141,104 @@ public extension View {
 }
 
 private struct StudySectionHeader: ViewModifier {
-    @Environment(\.colorScheme) private var scheme
     let tint: StudyTint
 
     func body(content: Content) -> some View {
         content
-            .padding(16)
+            .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: StudyTheme.cornerRadius)
-                    .fill(StudyTheme.panel(for: scheme))
-                    .overlay(RoundedRectangle(cornerRadius: StudyTheme.cornerRadius)
-                        .fill(StudyTheme.sectionGradient(for: scheme, tint: tint)))
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(Color.primary.opacity(0.13)).frame(height: 1)
+                    Rectangle().fill(tint.color).frame(width: 38, height: 2)
+                },
+                alignment: .bottom
             )
+    }
+}
+
+public struct StudyPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var enabled
+
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(enabled ? (configuration.isPressed ? 0.76 : 1) : 0.55)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
+            .animation(reduceMotion ? nil : StudyMotion.interaction, value: configuration.isPressed)
+    }
+}
+
+public struct StudyEmptyState: View {
+    private let title: String
+    private let message: String
+    private let symbol: String
+    private let tint: StudyTint
+
+    public init(_ title: String, message: String, symbol: String, tint: StudyTint = .violet) {
+        self.title = title
+        self.message = message
+        self.symbol = symbol
+        self.tint = tint
+    }
+
+    public var body: some View {
+        VStack(spacing: StudyTheme.rowSpacing) {
+            StudyBadge(symbol: symbol, tint: tint, size: .large)
+            Text(title).font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
+            Text(message).font(.subheadline).foregroundColor(.secondary)
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(StudyTheme.cardPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+public struct StudyProgressBar: View {
+    private let value: Double
+    private let total: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(value: Double, total: Double) {
+        self.value = value
+        self.total = total
+    }
+
+    public var body: some View {
+        ProgressView(value: value, total: total)
+            .animation(reduceMotion ? nil : StudyMotion.interaction, value: value)
+    }
+}
+
+
+public struct StudyActionGroup<Content: View>: View {
+    @Environment(\.sizeCategory) private var sizeCategory
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var widthClass
+    #endif
+    private let content: Content
+
+    public init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    public var body: some View {
+        if sizeCategory.isAccessibilityCategory {
+            VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) { content }
+        } else {
+            #if os(iOS)
+            if widthClass == .compact {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), alignment: .leading)],
+                          alignment: .leading, spacing: StudyTheme.rowSpacing) { content }
+            } else {
+                HStack(spacing: StudyTheme.rowSpacing) { content }
+            }
+            #else
+            HStack(spacing: StudyTheme.rowSpacing) { content }
+            #endif
+        }
     }
 }

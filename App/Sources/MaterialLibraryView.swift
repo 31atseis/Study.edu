@@ -18,6 +18,7 @@ struct MaterialLibraryView: View {
 
     @State private var materials: [MaterialSummary] = []
     @State private var filter = LibraryFilter.blocks
+    @State private var query = ""
     @State private var activeSheet: LibrarySheet?
     @State private var showsFileImporter = false
     @State private var importing = false
@@ -26,11 +27,19 @@ struct MaterialLibraryView: View {
     @State private var pendingCapture: Result<MaterialCaptureAsset, Error>?
     #endif
 
+    init(workspace: SubjectWorkspace, subjectID: UUID, startsWithSources: Bool = false,
+         onClose: @escaping () -> Void) {
+        self.workspace = workspace
+        self.subjectID = subjectID
+        self.onClose = onClose
+        _filter = State(initialValue: startsWithSources ? .sources : .blocks)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
                 HStack {
-                    Text("Материалы")
+                    Text(filter == .sources ? "Материалы" : "База знаний")
                         .font(StudyTheme.sectionTitle)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
@@ -53,6 +62,12 @@ struct MaterialLibraryView: View {
             if importing {
                 ProgressView("Распознаём материал…")
                     .padding(.bottom)
+            }
+
+            if !materials.isEmpty {
+                TextField(filter == .sources ? "Найти источник" : "Найти тему или фрагмент", text: $query)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .padding([.horizontal, .bottom])
             }
 
             if materials.isEmpty {
@@ -97,42 +112,44 @@ struct MaterialLibraryView: View {
     }
 
     private var emptyLibrary: some View {
-        VStack(spacing: StudyTheme.rowSpacing) {
-            StudyBadge(symbol: "books.vertical.fill", tint: .violet, size: .large)
-            Text("База знаний пока пуста")
-                .font(.system(.title2, design: .rounded).weight(.bold))
-                .accessibilityAddTraits(.isHeader)
-        }
-        .multilineTextAlignment(.center)
-        .padding(StudyTheme.cardPadding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        StudyEmptyState(
+            filter == .sources ? "Источников пока нет" : "База знаний пока пуста",
+            message: "Импортируй PDF или фото, чтобы открыть источник и разметить текст.",
+            symbol: "books.vertical.fill"
+        )
     }
 
     @ViewBuilder
     private var libraryContent: some View {
         if filter == .sources {
-            List(materials, id: \.id) { material in
-                Button { open(materialID: material.id) } label: {
-                    HStack(spacing: StudyTheme.rowSpacing) {
-                        StudyBadge(symbol: material.kind == .pdf ? "doc.text.fill" : "photo.fill", tint: .violet)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(material.filename).font(.headline)
-                            Text("Страниц: \(material.pageCount) · Блоков: \(material.blocks.count)")
-                                .font(.caption).foregroundColor(.secondary)
+            let sources = materials.filter { matches($0.filename) }
+            if sources.isEmpty {
+                StudyEmptyState("Источники не найдены", message: "Попробуй другое название.",
+                                symbol: "magnifyingglass", tint: .sky)
+            } else {
+                List(sources, id: \.id) { material in
+                    Button { open(materialID: material.id) } label: {
+                        HStack(spacing: StudyTheme.rowSpacing) {
+                            StudyBadge(symbol: material.kind == .pdf ? "doc.text.fill" : "photo.fill", tint: .violet)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(material.filename).font(.headline)
+                                Text("Страниц: \(material.pageCount) · Блоков: \(material.blocks.count)")
+                                    .font(.caption).foregroundColor(.secondary)
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .padding(.vertical, 4)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .padding(.vertical, 4)
+                    .buttonStyle(StudyPressStyle())
                 }
-                .buttonStyle(PlainButtonStyle())
             }
         } else {
             let groups = Dictionary(grouping: visibleBlocks) { $0.block.topic }
             if groups.isEmpty {
-                Text("Билетов пока нет")
-                    .foregroundColor(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                StudyEmptyState(query.isEmpty ? "Пока нет записей" : "Совпадений нет",
+                                message: query.isEmpty ? "Добавь записи в редакторе материала." : "Попробуй другой запрос.",
+                                symbol: "text.magnifyingglass")
             } else {
                 List {
                     ForEach(groups.keys.sorted(), id: \.self) { topic in
@@ -151,9 +168,15 @@ struct MaterialLibraryView: View {
         materials.flatMap { material in
             material.blocks.compactMap { block in
                 guard block.subjectID == subjectID, filter != .tickets || block.kind == .ticket else { return nil }
+                guard matches(block.topic, block.text, material.filename) else { return nil }
                 return LibraryBlock(block: block, materialID: material.id, filename: material.filename)
             }
         }
+    }
+
+    private func matches(_ values: String...) -> Bool {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty || values.contains { $0.localizedCaseInsensitiveContains(term) }
     }
 
     private func blockRow(_ entry: LibraryBlock) -> some View {

@@ -40,7 +40,7 @@ struct StudyExamCenter: View {
     var body: some View {
         VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
             HStack {
-                Text("Подготовка к сессии").font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
+                Text(section.rawValue).font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Готово", action: close)
             }
@@ -84,9 +84,9 @@ struct StudyExamCenter: View {
                 .disabled(proofSources.isEmpty)
             }
             if proofs.isEmpty {
-                Text("Добавь доказательство вручную или возьми его из материалов предмета.")
-                    .foregroundColor(.secondary)
-                Spacer()
+                StudyEmptyState("Доказательств пока нет",
+                                message: "Добавь доказательство вручную или возьми его из материалов предмета.",
+                                symbol: "checkmark.seal", tint: .lime)
             } else {
                 List(proofs.sorted { $0.review.due < $1.review.due }) { proof in
                     VStack(alignment: .leading, spacing: 6) {
@@ -95,7 +95,7 @@ struct StudyExamCenter: View {
                             Text(source.location).font(.caption).foregroundColor(.secondary)
                         }
                         if proof.review.due <= Date() {
-                            Text("Пора повторить").font(.caption).foregroundColor(.secondary)
+                            Label("Пора повторить", systemImage: "clock").font(.caption.weight(.semibold))
                         } else {
                             HStack(spacing: 4) {
                                 Text("Повторение")

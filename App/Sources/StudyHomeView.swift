@@ -11,7 +11,6 @@ struct StudyHomeView: View {
     private static let openConsole = Notification.Name("Study.openDeveloperConsole")
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.sizeCategory) private var sizeCategory
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #elseif os(macOS)
@@ -26,6 +25,21 @@ struct StudyHomeView: View {
     @State private var showsPromptSettings = false
     @State private var loadFailure: String?
     @State private var hasLoaded = false
+    @State private var subjectQuery = ""
+    @State private var measuredSubject: UUID?
+    @State private var sourceCount: Int?
+    @State private var blockCount: Int?
+    @State private var problemCount: Int?
+    @State private var attempts: [ProblemAttempt] = []
+    @State private var selectedSubject: UUID?
+    @Namespace private var subjectMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .largeTitle) private var headlineSize: CGFloat = 56
+
+    private struct RecordedPractice {
+        let subject: ProblemSubject
+        let attempt: ProblemAttempt
+    }
 
     init(store: StudyStore) {
         _workspace = StateObject(wrappedValue: SubjectWorkspace(store: store))
@@ -36,11 +50,13 @@ struct StudyHomeView: View {
             .accentColor(StudyTheme.accent(for: colorScheme))
             .onAppear {
                 if !hasLoaded { loadSubjects() }
+                refreshActivity()
             }
             .onReceive(NotificationCenter.default.publisher(for: SubjectWorkspace.didChange)) { notice in
                 guard let sender = notice.object as? SubjectWorkspace,
                       sender !== workspace, sender.store === workspace.store else { return }
                 loadSubjects()
+                refreshActivity()
             }
             .onReceive(NotificationCenter.default.publisher(for: Self.openConsole)) { _ in
                 #if os(macOS)
@@ -54,6 +70,8 @@ struct StudyHomeView: View {
                 showsConsole = false
                 showsPromptSettings = false
                 showsLab = false
+                if let measuredSubject { measureSubject(measuredSubject) }
+                refreshActivity()
             }, content: sheetContent)
             .alert(item: $activeAlert, content: alertContent)
     }
@@ -62,12 +80,30 @@ struct StudyHomeView: View {
     private var navigation: some View {
         #if os(iOS)
         if horizontalSizeClass == .compact {
-            navigationColumns.navigationViewStyle(StackNavigationViewStyle())
+            NavigationView { mobileDashboard }.navigationViewStyle(StackNavigationViewStyle())
         } else {
             navigationColumns.navigationViewStyle(DoubleColumnNavigationViewStyle())
         }
         #else
-        navigationColumns
+        GeometryReader { geometry in
+            let sidebarWidth = min(268, max(152, geometry.size.width * 0.34))
+            HSplitView {
+                subjectList
+                    .frame(minWidth: 144, idealWidth: sidebarWidth, maxWidth: sidebarWidth)
+                ZStack {
+                    if let selectedSubject, workspace.subject(withID: selectedSubject) != nil {
+                        subjectDetail(id: selectedSubject)
+                            .id(selectedSubject)
+                            .transition(detailTransition)
+                    } else {
+                        workspacePlaceholder.transition(detailTransition)
+                    }
+                }
+                .clipped()
+            }
+        }
+        .frame(minWidth: 450)
+        .toolbar { workspaceToolbar }
         #endif
     }
 
@@ -78,8 +114,27 @@ struct StudyHomeView: View {
         }
     }
 
+    private var matchingSubjects: [Subject] {
+        let query = subjectQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty ? workspace.subjects : workspace.subjects.filter {
+            $0.name.localizedCaseInsensitiveContains(query)
+        }
+    }
+
     private var subjectList: some View {
         List {
+            if !workspace.subjects.isEmpty {
+                #if os(macOS)
+                Button { selectSubject(nil) } label: { Label("Обзор", systemImage: "square.grid.2x2") }
+                    .buttonStyle(PlainButtonStyle())
+                    .accessibilityAddTraits(selectedSubject == nil ? .isSelected : [])
+                #endif
+                subjectSearch
+                Button { activeSheet = .rhythm } label: {
+                    Label("Учебный план", systemImage: "chart.bar")
+                }
+                .buttonStyle(PlainButtonStyle())
+            }
             if let loadFailure {
                 VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
                     Text("Не удалось загрузить предметы").font(.headline)
@@ -96,39 +151,142 @@ struct StudyHomeView: View {
                 }
                 .padding(.vertical, StudyTheme.rowSpacing)
             } else {
-                ForEach(workspace.subjects) { subject in
-                    NavigationLink(destination: subjectDetail(id: subject.id)) {
-                        HStack(spacing: StudyTheme.rowSpacing) {
-                            StudyBadge(symbol: subject.icon, tint: subject.color.tint)
-                            Text(subject.name)
-                                .font(.body.weight(.medium))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .contextMenu { subjectMenu(subject) }
+                if matchingSubjects.isEmpty {
+                    Text("Совпадений нет").font(.subheadline).foregroundColor(.secondary)
+                }
+                ForEach(matchingSubjects) { subject in
+                    subjectLink(subject)
+                        .contextMenu { subjectMenu(subject) }
                 }
             }
         }
         .listStyle(SidebarListStyle())
         .navigationTitle("Предметы")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { activeSheet = .create } label: {
-                    Label("Создать предмет", systemImage: "plus")
-                }
-                .disabled(!hasLoaded || loadFailure != nil)
-            }
-            ToolbarItem(placement: .automatic) {
-                Button { activeSheet = .settings } label: {
-                    Label("Настройки", systemImage: "gearshape")
-                }
-            }
-        }
-        #if os(macOS)
-        .frame(minWidth: 222, idealWidth: 255)
+        #if os(iOS)
+        .toolbar { workspaceToolbar }
         #endif
     }
+
+    private var detailTransition: AnyTransition {
+        reduceMotion ? .identity : .offset(x: 24).combined(with: .opacity)
+    }
+
+    private func selectSubject(_ id: UUID?) {
+        guard id != selectedSubject else { return }
+        withAnimation(reduceMotion ? nil : StudyMotion.navigation) { selectedSubject = id }
+    }
+
+    @ViewBuilder
+    private func subjectLink(_ subject: Subject, prominent: Bool = false) -> some View {
+        #if os(macOS)
+        Button { selectSubject(subject.id) } label: { subjectLabel(subject, prominent: prominent) }
+            .buttonStyle(StudyPressStyle())
+            .accessibilityAddTraits(selectedSubject == subject.id ? .isSelected : [])
+        #else
+        NavigationLink(destination: subjectDetail(id: subject.id)) { subjectLabel(subject, prominent: prominent) }
+        #endif
+    }
+
+    private func subjectLabel(_ subject: Subject, prominent: Bool) -> some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Color.clear
+                if prominent {
+                    Image(systemName: subject.icon)
+                        .font(.system(size: 16, weight: .light))
+                        .foregroundColor(StudyTheme.accent(for: colorScheme))
+                        .accessibilityHidden(true)
+                } else if selectedSubject != subject.id {
+                    subjectMark(subject, size: 15)
+                }
+            }
+            .frame(width: 24, height: 24)
+            Text(subject.name)
+                .font(prominent ? .system(.title2, design: .serif).weight(.semibold)
+                    : .body.weight(selectedSubject == subject.id ? .bold : .medium))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if selectedSubject == subject.id {
+                Circle().fill(subject.color.tint.color).frame(width: 6, height: 6).accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func subjectMark(_ subject: Subject, size: CGFloat) -> some View {
+        let mark = Image(systemName: subject.icon)
+            .font(.system(size: size, weight: .light))
+            .foregroundColor(StudyTheme.accent(for: colorScheme))
+            .accessibilityHidden(true)
+        #if os(macOS)
+        if reduceMotion { mark } else { mark.matchedGeometryEffect(id: subject.id, in: subjectMotion) }
+        #else
+        mark
+        #endif
+    }
+
+    @ToolbarContentBuilder
+    private var workspaceToolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button { activeSheet = .create } label: {
+                Label("Создать предмет", systemImage: "plus")
+            }
+            .disabled(!hasLoaded || loadFailure != nil)
+        }
+        ToolbarItem(placement: .automatic) {
+            Button { activeSheet = .settings } label: {
+                Label("Настройки", systemImage: "gearshape")
+            }
+        }
+    }
+
+    private var subjectSearch: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundColor(.secondary).accessibilityHidden(true)
+            TextField("Найти предмет", text: $subjectQuery).textFieldStyle(PlainTextFieldStyle())
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 12).fill(StudyTheme.panel(for: colorScheme)))
+    }
+
+    #if os(iOS)
+    private var mobileDashboard: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
+                dashboardEditorial
+                if let loadFailure {
+                    StudyEmptyState("Не удалось загрузить предметы", message: loadFailure,
+                                    symbol: "exclamationmark.triangle")
+                    Button("Повторить", action: loadSubjects)
+                } else if !hasLoaded {
+                    ProgressView("Загрузка предметов").frame(maxWidth: .infinity).padding()
+                } else if workspace.subjects.isEmpty {
+                    StudyEmptyState("Предметов пока нет", message: "Добавь первый предмет, чтобы начать.",
+                                    symbol: "books.vertical")
+                    Button("Создать предмет") { activeSheet = .create }.buttonStyle(StudyPrimaryAction())
+                } else {
+                    subjectSearch
+                    if matchingSubjects.isEmpty {
+                        StudyEmptyState("Совпадений нет", message: "Попробуй другое название.",
+                                        symbol: "magnifyingglass")
+                    }
+                    ForEach(matchingSubjects) { subject in
+                        subjectLink(subject, prominent: true)
+                            .padding(.vertical, 5)
+                            .overlay(Divider(), alignment: .bottom)
+                        .contextMenu { subjectMenu(subject) }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(StudyTheme.canvas(for: colorScheme).overlay(StudyAtmosphere(tint: .violet)))
+        .navigationTitle("Предметы")
+        .toolbar { workspaceToolbar }
+    }
+    #endif
 
     @ViewBuilder
     private func subjectMenu(_ subject: Subject) -> some View {
@@ -146,96 +304,217 @@ struct StudyHomeView: View {
         if let subject = workspace.subject(withID: id) {
             ScrollView {
                 VStack(alignment: .leading, spacing: StudyTheme.cardPadding) {
-                    Group {
-                        VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
-                            StudyBadge(symbol: subject.icon, tint: subject.color.tint, size: .large)
-                            Text(subject.name)
-                                .font(StudyTheme.screenTitle)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityAddTraits(.isHeader)
-                        }
-                    }
-                    .studySectionHeader(tint: subject.color.tint)
+                    subjectHeading(subject).studyEntrance(0)
 
                     subjectActivities(subject)
-
-                    Menu {
-                        subjectMenu(subject)
-                    } label: {
-                        Label("Управление предметом", systemImage: "ellipsis.circle")
-                            .font(.subheadline.weight(.semibold))
-                    }
                 }
-                .frame(maxWidth: 620)
+                .frame(maxWidth: 820)
                 .padding(StudyTheme.cardPadding)
                 .frame(maxWidth: .infinity)
             }
-            .background(StudyTheme.canvas(for: colorScheme).edgesIgnoringSafeArea(.all))
+            .background(
+                StudyTheme.canvas(for: colorScheme)
+                    .overlay(StudyAtmosphere(tint: subject.color.tint))
+                    .edgesIgnoringSafeArea(.all)
+            )
+            .onAppear { measureSubject(subject.id) }
         } else {
-            workspacePlaceholder
+            StudyEmptyState("Предмет недоступен", message: "Вернись к списку и выбери другой предмет.",
+                            symbol: "books.vertical")
         }
+    }
+
+    private func subjectHeading(_ subject: Subject) -> some View {
+        let kind = ProblemSubject.allCases.first { $0.title == subject.name }
+        let history = recorded.filter { $0.subject == kind }
+
+        return VStack(alignment: .leading, spacing: 19) {
+            HStack {
+                Spacer(minLength: 0)
+                subjectMark(subject, size: 50)
+                subjectOptions(subject)
+            }
+            Text(subject.name)
+                .font(.system(size: headlineSize, weight: .semibold, design: .serif))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if kind != nil {
+                StudyProgressOrbit(completed: history.count, correct: history.filter { $0.attempt.correct == true }.count,
+                                   tint: subject.color.tint)
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private func subjectOptions(_ subject: Subject) -> some View {
+        Menu {
+            subjectMenu(subject)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(StudyTheme.accent(for: colorScheme))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        #if os(macOS)
+        .menuStyle(BorderlessButtonMenuStyle(showsMenuIndicator: false))
+        .fixedSize()
+        #else
+        .buttonStyle(PlainButtonStyle())
+        #endif
+        .accessibilityLabel("Управление предметом")
     }
 
     private func subjectActivities(_ subject: Subject) -> some View {
         let kind = ProblemSubject.allCases.first { $0.title == subject.name }
-        let practice = kind.flatMap { kind in
-            StudyProblemCatalog.templates.contains { $0.subject == kind } ? kind : nil
-        }
-        let hasFeaturedPractice = subject.name == "IELTS" || kind == .cyber || practice != nil
+        let templates = StudyProblemCatalog.templates.filter { $0.subject == kind }
+        let sources = measuredSubject == subject.id ? sourceCount.map { "Источников: \($0)" } : nil
+        let blocks = measuredSubject == subject.id ? blockCount.map { "Блоков: \($0)" } : nil
+        let problems = measuredSubject == subject.id ? problemCount.map { "Задач: \($0)" } : nil
+        let hasFeaturedPractice = subject.name == "IELTS" || kind == .cyber || !templates.isEmpty
 
         return VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
             if subject.name == "IELTS" {
-                StudyActivityTile("Тренировка IELTS", symbol: .audio, tint: .violet, featured: true) {
-                    activeSheet = .ielts
-                }
+                StudyActivityTile("Тренировка IELTS", description: "Четыре части экзамена и таймер",
+                                  symbol: .audio, tint: .violet, featured: true) { activeSheet = .ielts }
             } else if kind == .cyber {
-                StudyActivityTile("Курс ИБ · EN/RU", symbol: .security, tint: .teal, featured: true) {
-                    activeSheet = .cyberCourse
-                }
-            } else if let practice {
-                StudyActivityTile("Практика", symbol: .practice, tint: subject.color.tint, featured: true) {
-                    activeSheet = .practice(practice)
-                }
+                StudyActivityTile("Курс ИБ", description: "Уроки и словарь на русском и английском",
+                                  symbol: .security, tint: .teal, featured: true) { activeSheet = .cyberCourse }
+            } else if let kind, !templates.isEmpty {
+                StudyActivityTile("Практика", description: "Решай самостоятельно или с подсказками",
+                                  detail: "Шаблонов: \(templates.count)", symbol: .practice,
+                                  tint: subject.color.tint, featured: true) { activeSheet = .practice(kind) }
             } else {
-                StudyActivityTile("Материалы и база знаний", symbol: .materials, tint: .sky, featured: true) {
-                    activeSheet = .materials(subject)
+                StudyActivityTile("Материалы", description: "Читай источники и добавляй PDF или фото",
+                                  detail: sources, symbol: .materials, tint: .sky, featured: true) {
+                    activeSheet = .materials(subject, sources: true)
                 }
             }
 
-            LazyVGrid(columns: activityColumns,
-                      alignment: .leading, spacing: StudyTheme.rowSpacing) {
+            VStack(alignment: .leading, spacing: 0) {
                 if hasFeaturedPractice {
-                    StudyActivityTile("Материалы и база знаний", symbol: .materials, tint: .sky) {
-                        activeSheet = .materials(subject)
+                    StudyActivityTile("Материалы", description: "PDF, фотографии и исходники",
+                                      detail: sources, symbol: .materials, tint: .sky) {
+                        activeSheet = .materials(subject, sources: true)
                     }
                 }
-                if kind == .cyber, let practice {
-                    StudyActivityTile("Практика", symbol: .practice, tint: .teal) {
-                        activeSheet = .practice(practice)
-                    }
+                StudyActivityTile("База знаний", description: "Конспекты и определения по темам",
+                                  detail: blocks, symbol: .materials, tint: .teal) {
+                    activeSheet = .materials(subject, sources: false)
                 }
-                StudyActivityTile("Банк задач", symbol: .bank, tint: .amber) {
+                if kind == .cyber, !templates.isEmpty {
+                    StudyActivityTile("Практика", description: "Учебные задачи по информационной безопасности",
+                                      symbol: .practice, tint: .teal) { activeSheet = .practice(.cyber) }
+                }
+                StudyActivityTile("Банк задач", description: "Задачи из материалов и история решений",
+                                  detail: problems, symbol: .bank, tint: .amber) {
                     activeSheet = .problemBank(subject)
                 }
-                StudyActivityTile("Доказательства", symbol: .proof, tint: .lime) {
-                    activeSheet = .preparation(subject)
-                }
-                StudyActivityTile("Учебный ритм", symbol: .rhythm, tint: .coral) {
-                    activeSheet = .rhythm
-                }
+                StudyActivityTile("Доказательства", description: "Теоремы, билеты и тренировка по шагам",
+                                  symbol: .proof, tint: .lime) { activeSheet = .preparation(subject) }
             }
+            .studyEntrance(2)
+            StudyActivityTile("Учебный план", description: "Дневная цель, прогресс по темам и таймер",
+                              symbol: .rhythm, tint: .coral) { activeSheet = .rhythm }
+        }
+        .studyEntrance(1)
+    }
+
+    private func measureSubject(_ id: UUID) {
+        let materials = try? workspace.store.materialSummaries(subjectID: id)
+        sourceCount = materials?.count
+        blockCount = materials?.reduce(0) { $0 + $1.blocks.count }
+        problemCount = materials?.reduce(0) { $0 + $1.blocks.filter { $0.kind == .problem }.count }
+        measuredSubject = id
+    }
+
+    private var recorded: [RecordedPractice] {
+        let subjects = Dictionary(uniqueKeysWithValues: StudyProblemCatalog.templates.map { ($0.id, $0.subject) })
+        return attempts.compactMap { attempt in
+            guard attempt.correct != nil, let subject = subjects[attempt.templateID] else { return nil }
+            return RecordedPractice(subject: subject, attempt: attempt)
         }
     }
 
-    private var activityColumns: [GridItem] {
-        let size: GridItem.Size = sizeCategory.isAccessibilityCategory ? .flexible() : .adaptive(minimum: 232)
-        return [GridItem(size, spacing: StudyTheme.rowSpacing)]
+    private func refreshActivity() {
+        do {
+            let legacy = try workspace.store.feature(PracticeProgress.legacyHistoryKey, default: [ProblemAttempt]())
+            let progress = try workspace.store.feature(PracticeProgress.key, default: PracticeProgress(history: legacy))
+            attempts = progress.history.sorted { $0.issuedAt > $1.issuedAt }
+        } catch { attempts = [] }
+    }
+
+    private var dashboardEditorial: some View {
+        let history = recorded
+        return VStack(alignment: .leading, spacing: 24) {
+            Text("Время учиться.")
+                .font(.system(size: headlineSize, weight: .semibold, design: .serif))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .studyEntrance(0)
+
+            StudyProgressOrbit(completed: history.count,
+                               correct: history.filter { $0.attempt.correct == true }.count, tint: .violet)
+                .studyEntrance(1)
+
+            if let recent = history.first {
+                StudyActivityTile("Продолжить практику", description: recent.subject.title,
+                                  symbol: .practice, tint: .violet, featured: true) {
+                    activeSheet = .practice(recent.subject)
+                }
+                .studyEntrance(2)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Последняя активность").font(.headline).accessibilityAddTraits(.isHeader)
+                        .padding(.bottom, 8)
+                    ForEach(Array(history.prefix(3)), id: \.attempt.id) { item in
+                        HStack(alignment: .top, spacing: 12) {
+                            Circle().fill(StudyTheme.accent(for: colorScheme))
+                                .frame(width: 6, height: 6).padding(.top, 5).accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.attempt.topic).font(.subheadline.weight(.semibold))
+                                Text(item.subject.title).font(.caption).foregroundColor(.secondary)
+                            }
+                            Spacer(minLength: 6)
+                            Text(item.attempt.issuedAt, style: .date).font(.caption).foregroundColor(.secondary)
+                        }
+                        .padding(.vertical, 8)
+                        Divider()
+                    }
+                }
+                .studyEntrance(3)
+            }
+            StudyActivityTile("Учебный план", description: "Дневная цель и движение по темам",
+                              symbol: .rhythm, tint: .coral) { activeSheet = .rhythm }
+                .studyEntrance(4)
+        }
     }
 
     private var workspacePlaceholder: some View {
-        StudyWelcomeView(canCreateSubject: hasLoaded && loadFailure == nil) {
-            activeSheet = .create
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                dashboardEditorial
+                if !workspace.subjects.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Предметы").font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
+                            .padding(.bottom, 8)
+                        ForEach(workspace.subjects) { subject in
+                            subjectLink(subject, prominent: true)
+                                .padding(.vertical, 5)
+                                .overlay(Divider(), alignment: .bottom)
+                                .contextMenu { subjectMenu(subject) }
+                        }
+                    }
+                    .studyEntrance(5)
+                }
+                if hasLoaded && loadFailure == nil && workspace.subjects.isEmpty {
+                    Button("Создать предмет") { activeSheet = .create }.buttonStyle(StudyPrimaryAction())
+                }
+            }
+            .frame(maxWidth: 760)
+            .padding(StudyTheme.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .background(StudyTheme.canvas(for: colorScheme).overlay(StudyAtmosphere(tint: .violet)))
     }
 
     @ViewBuilder
@@ -245,8 +524,8 @@ struct StudyHomeView: View {
             SubjectEditor(subject: nil) { try workspace.save($0, id: nil) }
         case let .edit(subject):
             SubjectEditor(subject: subject) { try workspace.save($0, id: subject.id) }
-        case let .materials(subject):
-            MaterialLibraryView(workspace: workspace, subjectID: subject.id) { activeSheet = nil }
+        case let .materials(subject, sources):
+            MaterialLibraryView(workspace: workspace, subjectID: subject.id, startsWithSources: sources) { activeSheet = nil }
             #if os(macOS)
                 .frame(minWidth: 620, minHeight: 460)
             #endif
@@ -354,6 +633,7 @@ struct StudyHomeView: View {
     private func delete(_ subject: Subject) {
         do {
             try workspace.delete(subject)
+            if selectedSubject == subject.id { selectSubject(nil) }
         } catch {
             activeAlert = .error(error.localizedDescription)
         }
@@ -367,7 +647,7 @@ struct StudyHomeView: View {
     }
 
     private enum Sheet: Identifiable {
-        case create, settings, rhythm, cyberCourse, ielts, edit(Subject), materials(Subject), practice(ProblemSubject), problemBank(Subject), preparation(Subject)
+        case create, settings, rhythm, cyberCourse, ielts, edit(Subject), materials(Subject, sources: Bool), practice(ProblemSubject), problemBank(Subject), preparation(Subject)
 
         var id: String {
             switch self {
@@ -378,7 +658,7 @@ struct StudyHomeView: View {
             case .ielts: return "ielts"
             case let .practice(kind): return "practice-" + kind.rawValue
             case let .edit(subject): return "edit-\(subject.id)"
-            case let .materials(subject): return "materials-\(subject.id)"
+            case let .materials(subject, sources): return "materials-\(subject.id)-\(sources)"
             case let .problemBank(subject): return "problem-bank-\(subject.id)"
             case let .preparation(subject): return "preparation-\(subject.id)"
             }

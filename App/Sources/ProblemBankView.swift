@@ -59,9 +59,9 @@ struct ProblemBankView: View {
     private var collection: some View {
         VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
             if questions.isEmpty {
-                Text("Банк пока пуст. Добавь в материалах блоки типа «Задача».")
-                    .foregroundColor(.secondary)
-                Spacer()
+                StudyEmptyState("Банк задач пока пуст",
+                                message: "Добавь в материалах блоки типа «Задача».",
+                                symbol: "tray", tint: .amber)
             } else {
                 Picker("Тема", selection: $topic) {
                     Text("Все темы").tag("")
@@ -73,7 +73,7 @@ struct ProblemBankView: View {
                     Text("Любая").tag(0)
                     ForEach(1...5, id: \.self) { Text(String($0)).tag($0) }
                 }
-                Button("Случайная без повторов", action: draw)
+                Button("Случайная без повторов", action: draw).buttonStyle(StudyPrimaryAction())
                 List(filtered) { item in
                     HStack(alignment: .top) {
                         Button { editing = item } label: {
@@ -116,10 +116,16 @@ struct ProblemBankView: View {
                 Label("Нужна сверка с исходником", systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundColor(.secondary)
             }
-            MaterialPreview(markdown: item.statement + review).frame(minHeight: 180)
+            MaterialPreview(markdown: item.statement + review)
+                .frame(minHeight: 180)
+                .clipShape(RoundedRectangle(cornerRadius: StudyTheme.cornerRadius))
+            if attempt.result != nil {
+                Label(status(item), systemImage: "info.circle")
+                    .font(.subheadline.weight(.semibold))
+            }
             if attempt.result == nil {
                 if needsSelfAssessment {
-                    HStack {
+                    StudyActionGroup {
                         Button("Решил") { finish(.solved, attempt: attempt) }
                         Button("Не решил") { finish(.unsolved, attempt: attempt) }
                         Button("С подсказкой") { finish(.assisted, attempt: attempt) }

@@ -127,10 +127,11 @@ struct ProofTrainingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
             HStack {
-                Text(proof.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(proof.title).font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Закрыть") { presentation.wrappedValue.dismiss() }
             }
+            .studySectionHeader(tint: .lime)
             Picker("Тренировка", selection: $mode) {
                 ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
@@ -138,7 +139,8 @@ struct ProofTrainingView: View {
 
             if revealed {
                 MaterialPreview(markdown: reviewedMarkdown).frame(minHeight: 210)
-                HStack {
+                    .clipShape(RoundedRectangle(cornerRadius: StudyTheme.cornerRadius))
+                StudyActionGroup {
                     Button("Не вспомнил") { saveGrade(1) }
                     Button("С подсказкой") { saveGrade(3) }
                     Button("Вспомнил") { saveGrade(5) }
@@ -154,6 +156,7 @@ struct ProofTrainingView: View {
                     responseEditor
                 }
                 Button("Открыть эталон") { revealed = true }
+                    .buttonStyle(StudyPrimaryAction())
             }
             if !failure.isEmpty { Text(failure).font(.caption).foregroundColor(.secondary) }
         }

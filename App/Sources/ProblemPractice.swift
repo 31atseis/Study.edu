@@ -51,18 +51,21 @@ struct ProblemPractice: View {
             .studySectionHeader(tint: .lime)
             StudyFocusTimer(store: store)
             if !focusMode {
-                Picker("Предмет", selection: $subject) {
-                    ForEach(ProblemSubject.allCases.filter { kind in templates.contains { $0.subject == kind } }, id: \.self) {
-                        Text($0.title).tag($0)
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker("Предмет", selection: $subject) {
+                        ForEach(ProblemSubject.allCases.filter { kind in templates.contains { $0.subject == kind } }, id: \.self) {
+                            Text($0.title).tag($0)
+                        }
                     }
+                    Picker("Сложность", selection: $difficulty) {
+                        ForEach(1...5, id: \.self) { Text(String($0)).tag($0) }
+                    }
+                    Picker("Режим", selection: $mode) {
+                        ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(SegmentedPickerStyle())
                 }
-                Picker("Сложность", selection: $difficulty) {
-                    ForEach(1...5, id: \.self) { Text(String($0)).tag($0) }
-                }
-                Picker("Режим", selection: $mode) {
-                    ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(SegmentedPickerStyle())
+                .studySectionHeader(tint: .sky)
             }
 
             if let current { taskView(current) } else {
@@ -71,7 +74,10 @@ struct ProblemPractice: View {
                 Spacer()
             }
 
-            if !feedback.isEmpty { Text(feedback).font(.callout) }
+            if !feedback.isEmpty {
+                Label(feedback, systemImage: checked ? "checkmark.bubble" : "info.circle")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
             if !notice.isEmpty { Text(notice).font(.caption).foregroundColor(.secondary) }
             if !focusMode {
                 Button("План экзамена") {
@@ -117,10 +123,11 @@ struct ProblemPractice: View {
                             (mode == .guided ? hintText(problem) : "") +
                             (checked ? ProblemPresentation.solution(problem) : ""))
                 .frame(minHeight: 155)
+                .clipShape(RoundedRectangle(cornerRadius: StudyTheme.cornerRadius))
 
             TextField("Ответ", text: $input).textFieldStyle(RoundedBorderTextFieldStyle())
                 .disabled(checked)
-            HStack {
+            StudyActionGroup {
                 Button("Проверить") { check(problem) }
                     .buttonStyle(StudyPrimaryAction())
                     #if os(macOS)
@@ -132,7 +139,6 @@ struct ProblemPractice: View {
                 } else if mode == .guided && !checked {
                     Button("Разбор") { finish(correct: false, note: "Открыт разбор.") }
                 }
-                Spacer(minLength: 0)
                 Button("Следующая") { issue() }
                     #if os(macOS)
                     .keyboardShortcut(.rightArrow, modifiers: [.command, .option])

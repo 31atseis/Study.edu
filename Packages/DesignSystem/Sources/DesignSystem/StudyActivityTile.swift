@@ -35,16 +35,22 @@ public struct StudyActivityTile: View {
     }
 
     private let title: String
+    private let description: String
+    private let detail: String?
     private let symbol: Symbol
     private let tint: StudyTint
     private let featured: Bool
     private let action: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
 
-    public init(_ title: String, symbol: Symbol, tint: StudyTint, featured: Bool = false,
+    public init(_ title: String, description: String, detail: String? = nil, symbol: Symbol, tint: StudyTint, featured: Bool = false,
                 action: @escaping () -> Void) {
         self.title = title
+        self.description = description
+        self.detail = detail
         self.symbol = symbol
         self.tint = tint
         self.featured = featured
@@ -53,38 +59,46 @@ public struct StudyActivityTile: View {
 
     public var body: some View {
         Button(action: action) {
-            HStack(spacing: StudyTheme.rowSpacing) {
-                ActivityGlyph(symbol: symbol)
-                    .stroke(StudyBadge.foreground.color, style: StrokeStyle(
-                        lineWidth: 1.65, lineCap: .round, lineJoin: .round
-                    ))
-                    .frame(width: 24, height: 24)
-                    .padding(9)
-                    .background(RoundedRectangle(cornerRadius: 13).fill(tint.color))
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(featured ? .title3.weight(.bold) : .body.weight(.semibold))
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .center, spacing: 12) {
+                    ActivityGlyph(symbol: symbol)
+                        .stroke(StudyTheme.accent(for: scheme), style: StrokeStyle(
+                            lineWidth: 1.6, lineCap: .round, lineJoin: .round
+                        ))
+                        .frame(width: 21, height: 21)
+                        .accessibilityHidden(true)
+                    Text(title)
+                        .font(featured ? .largeTitle.weight(.black) : .title3.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundColor(.primary)
+                    Spacer(minLength: 4)
+                    Image(systemName: "arrow.up.right")
+                        .foregroundColor(.secondary)
+                        .offset(x: hovered && !reduceMotion ? 3 : 0, y: hovered && !reduceMotion ? -3 : 0)
+                        .accessibilityHidden(true)
+                }
+                Text(description)
+                    .font(.subheadline).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .layoutPriority(1)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .accessibilityHidden(true)
+                    .padding(.leading, 33)
+                if let detail {
+                    Text(detail).font(.system(.caption, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .padding(.leading, 33)
+                }
             }
-            .foregroundColor(featured ? StudyBadge.foreground.color : .primary)
-            .padding(featured ? 16 : 12)
-            .frame(maxWidth: .infinity, minHeight: 64)
-            .background(RoundedRectangle(cornerRadius: StudyTheme.cornerRadius)
-                .fill(featured ? tint.color : StudyTheme.panel(for: scheme)))
-            .contentShape(RoundedRectangle(cornerRadius: StudyTheme.cornerRadius))
+            .padding(.vertical, featured ? 19 : 12)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(Rectangle().fill(hovered ? tint.color : Color.primary.opacity(0.13)).frame(height: 1),
+                        alignment: .bottom)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(ActivityPressStyle())
-    }
-
-    private struct ActivityPressStyle: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.opacity(configuration.isPressed ? 0.72 : 1)
-        }
+        .buttonStyle(StudyPressStyle())
+        #if os(macOS)
+        .onHover { hovered = $0 }
+        #endif
+        .animation(reduceMotion ? nil : StudyMotion.interaction, value: hovered)
+        .accessibilityElement(children: .combine)
     }
 
     private struct ActivityGlyph: Shape {

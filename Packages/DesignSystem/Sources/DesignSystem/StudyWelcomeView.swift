@@ -3,15 +3,20 @@ import SwiftUI
 public struct StudyWelcomeView: View {
     private let canCreateSubject: Bool
     private let createSubject: () -> Void
+    private let subjectCount: Int?
+    private let openPlan: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.sizeCategory) private var sizeCategory
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 66
 
-    public init(canCreateSubject: Bool, createSubject: @escaping () -> Void) {
+    public init(canCreateSubject: Bool, subjectCount: Int?, openPlan: @escaping () -> Void,
+                createSubject: @escaping () -> Void) {
         self.canCreateSubject = canCreateSubject
         self.createSubject = createSubject
+        self.subjectCount = subjectCount
+        self.openPlan = openPlan
     }
 
     public var body: some View {
@@ -35,6 +40,11 @@ public struct StudyWelcomeView: View {
                             artwork
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                         }
+                    }
+                    if let subjectCount, subjectCount > 0 {
+                        StudyActivityTile("Учебный план", description: "Дневная цель и прогресс по темам",
+                                          detail: "Предметов: \(subjectCount)", symbol: .rhythm,
+                                          tint: .violet, action: openPlan)
                     }
                 }
                 .padding(wide ? 40 : 24)

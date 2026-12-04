@@ -29,3 +29,15 @@ th, td { padding: 0.25em 0.5em; border-bottom: 1px solid GrayText; }
 .math-error { white-space: pre-wrap; text-decoration: underline dotted; }
 
 .katex-display > .katex { font-size: 1.32em; }
+
+body {
+    box-sizing: border-box;
+    max-width: 76ch;
+    margin-inline: auto;
+    padding: clamp(12px, 3vw, 26px);
+    line-height: 1.65;
+}
+h1, h2, h3 { line-height: 1.24; margin: 1.2em 0 0.45em; }
+#preview > :first-child { margin-top: 0; }
+.katex-display { padding-block: 0.35em; }
+.katex-display > .katex { padding-inline: 0.18em; }

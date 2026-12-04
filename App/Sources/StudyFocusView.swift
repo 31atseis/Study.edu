@@ -13,6 +13,7 @@ struct StudyFocusView: View {
     @Environment(\.scenePhase) private var scene
     @State private var habits = StudyHabits(completions: [], now: Date())
     @State private var topics: [TopicScore] = []
+    @State private var upcoming: [ExamGoal] = []
     @State private var goal = 30
     @State private var failure = ""
 
@@ -22,15 +23,15 @@ struct StudyFocusView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
                 HStack {
-                    Text("Учебный ритм").font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
-                    .studySectionHeader(tint: .coral)
+                    Text("Учебный план").font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
                     Spacer()
                     Button("Готово", action: close)
                 }
+                .studySectionHeader(tint: .coral)
                 StudyCard(tint: .violet) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("\(habits.todayXP) из \(goal) XP сегодня").font(StudyTheme.cardTitle)
-                        ProgressView(value: Double(min(habits.todayXP, goal)), total: Double(goal))
+                        StudyProgressBar(value: Double(min(habits.todayXP, goal)), total: Double(goal))
                             .accessibilityLabel("Прогресс дневной цели")
                         Text("Серия: \(habits.streak) дн. · Всего: \(habits.xp) XP")
                         Stepper("Дневная цель: \(goal) XP", value: Binding(get: { goal }, set: saveGoal), in: 5...200, step: 5)
@@ -38,12 +39,28 @@ struct StudyFocusView: View {
                 }
                 StudyFocusTimer(store: store, initiallyExpanded: true)
 
+                if !upcoming.isEmpty {
+                    StudyCard(tint: .sky) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Предстоящие темы экзаменов").font(StudyTheme.cardTitle)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(upcoming) { item in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.topic).font(.headline)
+                                    Text(item.subject.title).font(.subheadline)
+                                    Text(item.date, style: .date).font(.caption).foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if !topics.isEmpty {
                     Text("Прогресс по темам").font(StudyTheme.cardTitle).accessibilityAddTraits(.isHeader)
                     ForEach(topics) { topic in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(topic.name).font(.headline)
-                            ProgressView(value: Double(topic.correct), total: Double(topic.total))
+                            StudyProgressBar(value: Double(topic.correct), total: Double(topic.total))
                                 .accessibilityLabel("Верных решений: \(topic.correct) из \(topic.total)")
                             Text("Верно: \(topic.correct) из \(topic.total)").font(.caption).foregroundColor(.secondary)
                         }
@@ -65,6 +82,8 @@ struct StudyFocusView: View {
             goal = min(200, max(5, try store.feature(Self.goalKey, default: 30)))
             let legacy = try store.feature(PracticeProgress.legacyHistoryKey, default: [ProblemAttempt]())
             let progress = try store.feature(PracticeProgress.key, default: PracticeProgress(history: legacy))
+            upcoming = progress.exams.filter { $0.date >= Calendar.current.startOfDay(for: Date()) }
+                .sorted { $0.date < $1.date }
             let bank = try store.feature(ProblemBankView.storageKey, default: QuestionBank())
             let completed = progress.history.filter { $0.correct != nil }
             let practiceXP: [(Date, Int)] = completed.map { attempt in

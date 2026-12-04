@@ -41,9 +41,10 @@ struct SubjectEditor: View {
                     HStack(spacing: StudyTheme.rowSpacing) {
                         StudyBadge(symbol: draft.icon, tint: draft.color.tint, size: .large)
                         Text(title)
-                            .font(.system(.title2, design: .rounded).weight(.bold))
+                            .font(StudyTheme.sectionTitle)
                             .accessibilityAddTraits(.isHeader)
                     }
+                    .studySectionHeader(tint: draft.color.tint)
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Название").font(.headline)
@@ -96,6 +97,7 @@ struct SubjectEditor: View {
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button(action, action: save)
+                    .buttonStyle(StudyPrimaryAction())
                     .keyboardShortcut(.defaultAction)
                     .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
