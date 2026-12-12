@@ -6,6 +6,9 @@ import Review
 import StudyCore
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
 
 // SwiftUI also defines Material as a background style.
 typealias StudyMaterial = StudyCore.Material
@@ -23,33 +26,47 @@ struct MaterialLibraryView: View {
     @State private var query = ""
     @State private var activeSheet: LibrarySheet?
     @State private var showsFileImporter = false
+    @State private var showsDrive = false
     @State private var importing = false
+    private struct Selection {
+        let url: URL
+        let original: Bool
+    }
+    @State private var pendingFiles: [Selection] = []
+    @State private var currentFilename: String?
     @State private var alert: LibraryAlert?
     #if os(iOS)
     @State private var pendingCapture: Result<MaterialCaptureAsset, Error>?
     #endif
 
-    init(workspace: SubjectWorkspace, subjectID: UUID, startsWithSources: Bool = false,
+    init(workspace: SubjectWorkspace, subjectID: UUID, startsWithSources: Bool = false, startsWithDrive: Bool = false,
          onClose: @escaping () -> Void) {
         self.workspace = workspace
         self.subjectID = subjectID
         self.onClose = onClose
-        _filter = State(initialValue: startsWithSources ? .sources : .blocks)
+        _filter = State(initialValue: startsWithSources || startsWithDrive ? .sources : .blocks)
+        _showsDrive = State(initialValue: startsWithDrive)
     }
 
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
                 HStack {
-                    Text(filter == .sources ? "Материалы" : "База знаний")
+                    Text(showsDrive ? (workspace.subject(withID: subjectID)?.name ?? "Материалы") :
+                         filter == .sources ? "Материалы" : "База знаний")
+                        .lineLimit(1).truncationMode(.middle)
                         .font(StudyTheme.sectionTitle)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
                     StudyCloseButton(action: onClose)
                 }
                 HStack {
-                    importMenu
-                    if !materials.isEmpty {
+                    if showsDrive {
+                        Button { showsDrive = false } label: { Label("К материалам", systemImage: "chevron.left") }
+                    } else {
+                        importMenu
+                    }
+                    if !materials.isEmpty && !showsDrive {
                         Spacer()
                         Button("Удалить все материалы…") { alert = .deleteAll }
                     }
@@ -59,44 +76,30 @@ struct MaterialLibraryView: View {
             .padding()
             Divider()
 
-            Picker("Раздел базы знаний", selection: $filter) {
-                ForEach(LibraryFilter.allCases) { mode in
-                    Text(mode.title).tag(mode)
+            if showsDrive {
+                ScrollView {
+                    DriveFileActions(multiple: true) { result in
+                        if case let .success(urls) = result, !urls.isEmpty { showsDrive = false }
+                        handleSelectedFile(result, fromDrive: true)
+                    }.padding()
                 }
-            }
-            .pickerStyle(SegmentedPickerStyle())
-            .padding()
-
-            if importing {
-                ProgressView("Распознаём материал…")
-                    .padding(.bottom)
-            }
-
-            if !materials.isEmpty {
-                TextField(filter == .sources ? "Найти источник" : "Найти тему или фрагмент", text: $query)
-                    .textFieldStyle(RoundedBorderTextFieldStyle())
-                    .padding([.horizontal, .bottom])
-            }
-
-            if materials.isEmpty {
-                emptyLibrary
             } else {
-                libraryContent
+                libraryBody
             }
         }
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: Self.didSave)) { _ in refresh() }
         .fileImporter(
             isPresented: $showsFileImporter,
-            allowedContentTypes: [.image, .pdf] + ["docx", "pptx"].compactMap { UTType(filenameExtension: $0) },
-            allowsMultipleSelection: false,
-            onCompletion: handleSelectedFile
+            allowedContentTypes: DriveFileActions.materialTypes,
+            allowsMultipleSelection: true,
+            onCompletion: { handleSelectedFile($0) }
         )
         .sheet(item: $activeSheet, onDismiss: resumeCapture, content: sheetContent)
         .alert(item: $alert) { item in
             switch item {
             case let .failure(failure):
-                return Alert(title: Text(failure.title), message: Text(failure.message), dismissButton: .default(Text("Закрыть")))
+                return Alert(title: Text(failure.title), message: Text(failure.message), dismissButton: .default(Text("Закрыть")) { importNextFile() })
             case let .deleteOne(id, name):
                 return Alert(title: Text("Удалить материал?"),
                              message: Text("«\(name)» и все его блоки будут удалены из всех предметов. Исходный файл в папке останется."),
@@ -111,10 +114,34 @@ struct MaterialLibraryView: View {
         }
     }
 
+    @ViewBuilder private var libraryBody: some View {
+        Picker("Раздел базы знаний", selection: $filter) {
+            ForEach(LibraryFilter.allCases) { mode in Text(mode.title).tag(mode) }
+        }.pickerStyle(SegmentedPickerStyle()).padding()
+        if importing {
+            ProgressView(currentFilename.map { "Импорт: " + $0 } ?? "Распознаём материал…")
+                .padding(.bottom)
+        }
+        if !materials.isEmpty {
+            TextField(filter == .sources ? "Найти источник" : "Найти тему или фрагмент", text: $query)
+                .textFieldStyle(RoundedBorderTextFieldStyle())
+                .padding([.horizontal, .bottom])
+            libraryContent
+        } else {
+            emptyLibrary
+        }
+    }
+
     private var importMenu: some View {
         Menu {
+            Button { showsDrive = true } label: {
+                Label("Из Google Диска", systemImage: "externaldrive")
+            }
+            Button { activeSheet = .originals(nil) } label: {
+                Label("Параграф или фото без OCR", systemImage: "photo.on.rectangle")
+            }
             Button { showsFileImporter = true } label: {
-                Label("Фото, PDF или DOCX из файлов", systemImage: "folder")
+                Label("С разметкой · PDF, DOCX, PPTX, фото", systemImage: "folder")
             }
             #if os(iOS)
             Button { activeSheet = .photos } label: {
@@ -180,7 +207,11 @@ struct MaterialLibraryView: View {
                     ForEach(groups.keys.sorted(), id: \.self) { topic in
                         Section(header: Text(topic.isEmpty ? "Без темы" : topic)) {
                             ForEach(groups[topic] ?? []) { entry in
-                                blockRow(entry)
+                                HStack {
+                                    blockRow(entry)
+                                    BlockSourceButton(store: workspace.store, block: entry.block,
+                                                      materialID: entry.materialID, compact: true)
+                                }
                             }
                         }
                     }
@@ -205,7 +236,8 @@ struct MaterialLibraryView: View {
     }
 
     private func blockRow(_ entry: LibraryBlock) -> some View {
-        Button { open(materialID: entry.materialID, blockID: entry.id) } label: {
+        let pages = Set(entry.block.anchors.map(\.page)).sorted().map(String.init).joined(separator: ", ")
+        return Button { open(materialID: entry.materialID, blockID: entry.id) } label: {
             VStack(alignment: .leading, spacing: 5) {
                 Text(entry.block.displayTitle)
                     .font(.headline)
@@ -213,7 +245,8 @@ struct MaterialLibraryView: View {
                 Text(entry.block.kind == .ticket ? "Билет · \(entry.block.ticketStatus.title)" : entry.block.kind.title)
                     .font(.subheadline)
                     .foregroundColor(.secondary)
-                Text("\(entry.filename) · стр. \(entry.block.anchors.first?.page ?? 1)")
+                Text(pages.isEmpty ? entry.filename : "\(entry.filename) · стр. \(pages)")
+                    .lineLimit(2).truncationMode(.middle)
                     .font(.caption)
                     .foregroundColor(.secondary)
                 if entry.block.needsReview {
@@ -233,6 +266,10 @@ struct MaterialLibraryView: View {
     @ViewBuilder
     private func sheetContent(_ sheet: LibrarySheet) -> some View {
         switch sheet {
+        case let .originals(url):
+            PhotoEditor(store: workspace.store, subjectID: subjectID, initialURL: url) { _ in
+                NotificationCenter.default.post(name: Self.didSave, object: nil)
+            }
         case let .review(material, blockID, isNew, warnings):
             MaterialReviewView(
                 workspace: workspace, material: material,
@@ -271,16 +308,30 @@ struct MaterialLibraryView: View {
         }
     }
 
-    private func handleSelectedFile(_ result: Result<[URL], Error>) {
+    private func handleSelectedFile(_ result: Result<[URL], Error>, fromDrive: Bool = false) {
         switch result {
         case let .success(urls):
-            if let url = urls.first {
-                beginImport { try MaterialImporter.read(from: url) }
-            }
+            if fromDrive { filter = .sources }
+            pendingFiles.append(contentsOf: urls.map { url in
+                let office = ["docx", "pptx"].contains(url.pathExtension.lowercased())
+                return Selection(url: url, original: fromDrive && !office)
+            })
+            importNextFile()
         case let .failure(error):
             if (error as NSError).code != NSUserCancelledError {
                 report(error, title: "Не удалось выбрать файл")
             }
+        }
+    }
+
+    private func importNextFile() {
+        guard !importing, activeSheet == nil, !pendingFiles.isEmpty else { return }
+        let next = pendingFiles.removeFirst()
+        if next.original {
+            activeSheet = .originals(next.url)
+        } else {
+            currentFilename = next.url.lastPathComponent
+            beginImport { try MaterialImporter.read(from: next.url) }
         }
     }
 
@@ -290,22 +341,28 @@ struct MaterialLibraryView: View {
         workspace.logger.record(category: .importing, message: "Начато распознавание материала")
 
         Task {
-            defer { importing = false }
+            defer { importing = false; currentFilename = nil }
             do {
                 let document = try await Task.detached(priority: .userInitiated, operation: read).value
                 guard workspace.subject(withID: subjectID) != nil else { throw LibraryError.missingSubject }
-                let blocks = document.pages.flatMap { page in
+                var blocks = document.pages.flatMap { page in
                     page.blocks.map { block in
-                        let region = block.region.map {
-                            MaterialRegion(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height)
+                        func anchor(_ number: Int, _ rect: CGRect?) -> MaterialAnchor {
+                            MaterialAnchor(page: number, region: rect.map {
+                                MaterialRegion(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height)
+                            })
+                        }
+                        let anchors = [anchor(page.number, block.region)] + block.continuations.map {
+                            anchor($0.page, $0.region)
                         }
                         return MaterialBlock(
-                            text: block.text, kind: MaterialBlockKind(rawValue: block.kind.rawValue) ?? .text,
+                            text: block.text, kind: studyBlockKind(MaterialBlockKind(rawValue: block.kind.rawValue) ?? .text, text: block.text, filename: document.filename),
                             confidence: block.confidence, needsReview: block.needsReview,
-                            anchors: [MaterialAnchor(page: page.number, region: region)], subjectID: subjectID
+                            anchors: anchors, subjectID: subjectID
                         )
                     }
                 }
+                MaterialBlock.linkImportedProofs(&blocks)
                 var details = ["страниц": String(document.pages.count), "блоков": String(blocks.count),
                                "требуют проверки": String(blocks.filter(\.needsReview).count)]
                 let counts = Dictionary(grouping: blocks, by: \.kind).mapValues(\.count)
@@ -327,7 +384,7 @@ struct MaterialLibraryView: View {
                 )
                 activeSheet = .review(material, nil, true, warnings)
             } catch {
-                report(error, title: "Импорт не удался")
+                report(error, title: currentFilename.map { "Не удалось импортировать " + $0 } ?? "Импорт не удался")
             }
         }
     }
@@ -377,6 +434,7 @@ struct MaterialLibraryView: View {
     #endif
 
     private func resumeCapture() {
+        if !pendingFiles.isEmpty { importNextFile(); return }
         #if os(iOS)
         guard let result = pendingCapture else { return }
         pendingCapture = nil
@@ -403,6 +461,7 @@ struct MaterialLibraryView: View {
     }
 
     private enum LibrarySheet: Identifiable {
+        case originals(URL?)
         case review(StudyMaterial, UUID?, Bool, [Int: String])
         #if os(iOS)
         case photos
@@ -413,6 +472,7 @@ struct MaterialLibraryView: View {
 
         var id: String {
             switch self {
+            case let .originals(url): return "originals-" + (url?.lastPathComponent ?? "")
             case let .review(material, _, _, _): return material.id.uuidString
             #if os(iOS)
             case .photos: return "photos"
@@ -496,5 +556,86 @@ extension TicketStatus {
         case .inProgress: return "В работе"
         case .learned: return "Выучен"
         }
+    }
+}
+
+func studyBlockKind(_ kind: MaterialBlockKind, text: String, filename: String) -> MaterialBlockKind {
+    if kind == .heading || kind == .ticket { return kind }
+    guard text.range(of: #"^\s*(?:№\s*)?\d+[.)]\s*"#, options: .regularExpression) != nil else { return kind }
+    let body = text.replacingOccurrences(of: #"^\s*(?:№\s*)?\d+[.)]\s*"#, with: "", options: .regularExpression)
+    if body.range(of: #"^(?:найдите|вычислите|решите|докажите|постройте|упражнение|задача)\b"#, options: [.regularExpression, .caseInsensitive]) != nil { return .problem }
+    if filename.range(of: #"вопрос|экзамен|билет|exam|ticket"#, options: [.regularExpression, .caseInsensitive]) != nil { return .ticket }
+    if body.range(of: #"^(определение|definition)\b"#, options: [.regularExpression, .caseInsensitive]) != nil { return .definition }
+    if body.range(of: #"^(теорема|лемма|критерий|theorem)\b"#, options: [.regularExpression, .caseInsensitive]) != nil { return .theorem }
+    return kind
+}
+
+/// Study receives only files explicitly selected in the system panel.
+@MainActor
+struct DriveFileActions: View {
+    let multiple: Bool
+    let completion: (Result<[URL], Error>) -> Void
+    static let materialTypes: [UTType] = [.image, .pdf] + ["docx", "pptx"].compactMap { UTType(filenameExtension: $0) }
+    private var types: [UTType] { multiple ? Self.materialTypes : [.image, .pdf] }
+    @Environment(\.openURL) private var openURL
+    #if os(iOS)
+    @State private var choosing = false
+    #endif
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Google Диск").font(.headline)
+            Text(multiple ? "Можно выбрать несколько файлов. PDF и фото откроются без распознавания, DOCX и PPTX — с разметкой." :
+                 "Выберите PDF или фото. Вход для резервных копий не требуется.")
+                .fixedSize(horizontal: false, vertical: true)
+            #if os(macOS)
+            Text("В Finder выберите Google Drive в боковой панели. Если Диск не установлен, откройте его в браузере.")
+            #else
+            Text("В приложении «Файлы» выберите «Обзор» и Google Drive в списке мест.")
+            #endif
+            Button { select(downloads: false) } label: {
+                Label("Выбрать через приложение", systemImage: "folder")
+            }.buttonStyle(StudyPrimaryAction())
+            Divider()
+            Text("В браузере скачайте нужные файлы по отдельности. Вернитесь в Study и выберите их в «Загрузках».")
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                if let url = URL(string: "https://drive.google.com/drive/my-drive") { openURL(url) }
+            } label: { Label("Открыть Диск в браузере", systemImage: "safari") }
+            Button { select(downloads: true) } label: {
+                Label("Выбрать из загрузок", systemImage: "arrow.down.circle")
+            }
+        }
+        .buttonStyle(StudyPressStyle())
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(iOS)
+        .fileImporter(isPresented: $choosing, allowedContentTypes: types,
+                      allowsMultipleSelection: multiple, onCompletion: completion)
+        #endif
+    }
+
+    private func select(downloads: Bool) {
+        #if os(macOS)
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = types
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = multiple
+        panel.prompt = "Выбрать"
+        if downloads {
+            panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        } else {
+            panel.message = "Выберите Google Drive в боковой панели Finder, затем укажите нужные файлы."
+        }
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            if response == .OK { completion(.success(panel.urls)) }
+        }
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            panel.begin(completionHandler: finish)
+        }
+        #else
+        choosing = true
+        #endif
     }
 }

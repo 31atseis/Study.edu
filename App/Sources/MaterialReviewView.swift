@@ -17,7 +17,8 @@ struct MaterialReviewView: View {
     @ObservedObject private var workspace: SubjectWorkspace
     private let material: StudyMaterial
     private let isNew: Bool
-    private let pageWarnings: [Int: String]
+    @State private var initialPlaceholder: MaterialBlock?
+    @State private var pageWarnings: [Int: String]
     private let onSave: () -> Void
 
     @Environment(\.presentationMode) private var presentation
@@ -37,6 +38,8 @@ struct MaterialReviewView: View {
     @State private var notification: String?
     @State private var request: ReviewAlert?
     @State private var processingPage = false
+    @State private var reprocessed = false
+    @State private var history = ReviewHistory()
     @State private var pageDraft: PageDraft?
 
     init(
@@ -46,11 +49,13 @@ struct MaterialReviewView: View {
         self.workspace = workspace
         self.material = material
         self.isNew = isNew
-        self.pageWarnings = pageWarnings
+        _pageWarnings = State(initialValue: pageWarnings)
         self.onSave = onSave
         let blocks = material.blocks.isEmpty
             ? [Self.manualBlock(onPage: 1, subjectID: subjectID)] : material.blocks
+        _initialPlaceholder = State(initialValue: material.blocks.isEmpty ? blocks.first : nil)
         let selection = blocks.first { $0.id == selectedBlockID } ?? blocks[0]
+        _panel = State(initialValue: material.blocks.isEmpty ? .source : .text)
         _blocks = State(initialValue: blocks)
         _selectedID = State(initialValue: selection.id)
         _page = State(initialValue: selection.anchors.first?.page ?? 1)
@@ -83,31 +88,57 @@ struct MaterialReviewView: View {
         .sheet(item: $pageDraft) { draft in
             VStack(alignment: .leading, spacing: 12) {
                 Text("Повторное распознавание · стр. \(draft.page)").font(.headline)
-                Text("Сравните предложение с выбранным блоком. Изменения сохранятся после нажатия «Сохранить».")
-                    .font(.caption).foregroundColor(.secondary)
+                if draft.isPrintedDraft {
+                    Label("Резервное чтение русского печатного текста. Часть строк пропущена, буквы и цифры могут быть неверны. Сверьте каждую строку с оригиналом.", systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                } else {
+                    Text(draft.targetID == nil ? "На этой странице нет выбранного блока для замены. Можно добавить текст отдельно." : "Сравните предложение с выбранным блоком. Изменения сохранятся после нажатия «Сохранить».")
+                        .font(.caption).foregroundColor(.secondary)
+                }
                 if let original = blocks.first(where: { $0.id == draft.targetID }) {
                     Text("Выбранный блок").font(.caption.weight(.semibold))
                     Text(original.text).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 List(draft.blocks) { block in
                     VStack(alignment: .leading, spacing: 8) {
+                        if let scan = draft.scan, let region = block.anchors.first?.region {
+                            scannedLine(scan, region: region)
+                        }
                         Text(block.text).frame(maxWidth: .infinity, alignment: .leading)
                         HStack {
                             Button("Добавить отдельно") {
-                                blocks.append(block)
+                                var added = block
+                                let known = Set(blocks.map(\.id))
+                                added.relatedBlockIDs.removeAll { !known.contains($0) }
+                                if isNew && material.blocks.isEmpty && blocks.count == 1 && blocks[0].text.isEmpty
+                                    && blocks[0] == initialPlaceholder {
+                                    checkpoint(0)
+                                    blocks[0] = added
+                                } else {
+                                    let last = blocks.lastIndex { $0.anchors.contains { $0.page <= draft.page } }
+                                    let index = (last ?? -1) + 1
+                                    checkpoint(index, removing: 0)
+                                    blocks.insert(added, at: index)
+                                }
+                                reprocessed = true
                                 selectedID = block.id
                                 page = draft.page
                                 pageDraft?.blocks.removeAll { $0.id == block.id }
                             }
-                            Button("Обновить выбранный текст") {
-                                guard let index = blocks.firstIndex(where: { $0.id == draft.targetID }) else { return }
-                                blocks[index].applyRecognizedText(block.text, confidence: block.confidence,
-                                                                  needsReview: block.needsReview)
-                                selectedID = draft.targetID
-                                page = draft.page
-                                pageDraft = nil
+                            if !draft.isPrintedDraft {
+                                Button("Обновить выбранный текст") {
+                                    guard let index = blocks.firstIndex(where: { $0.id == draft.targetID }) else { return }
+                                    var replacement = blocks[index]
+                                    guard replacement.acceptRecognition(block, on: draft.page) else { return }
+                                    checkpoint(index)
+                                    blocks[index] = replacement
+                                    reprocessed = true
+                                    selectedID = blocks[index].id
+                                    page = draft.page
+                                    pageDraft = nil
+                                }.disabled(draft.targetID == nil)
                             }
-                        }
+                        }.buttonStyle(StudyPressStyle())
                     }.padding(.vertical, 4)
                 }
                 Button("Готово") { pageDraft = nil }
@@ -135,9 +166,19 @@ struct MaterialReviewView: View {
             Text(isNew ? "Ревью материала" : "Источник и блоки")
                 .font(StudyTheme.sectionTitle)
                 .accessibilityAddTraits(.isHeader)
-            Text(material.filename).font(.subheadline).foregroundColor(.secondary).lineLimit(2)
+            HStack {
+                Text(material.filename).font(.subheadline).foregroundColor(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 4)
+                Button { restore(redo: false) } label: {
+                    Image(systemName: "arrow.uturn.backward").frame(minWidth: 32, minHeight: 36)
+                }.accessibilityLabel("Отменить действие").disabled(!history.canUndo || processingPage)
+                Button { restore(redo: true) } label: {
+                    Image(systemName: "arrow.uturn.forward").frame(minWidth: 32, minHeight: 36)
+                }.accessibilityLabel("Повторить действие").disabled(!history.canRedo || processingPage)
+            }
             if !pageWarnings.isEmpty {
-                Label("Страниц с ошибкой OCR: \(pageWarnings.count). Их можно заполнить вручную.",
+                Label("Страниц с ошибкой OCR: \(pageWarnings.count). Повторите распознавание в меню блока или добавьте текст вручную.",
                       systemImage: "exclamationmark.triangle")
                     .font(.caption)
             }
@@ -200,6 +241,10 @@ struct MaterialReviewView: View {
             } else {
                 VStack(spacing: 12) {
                     Text("Страница \(page)").font(.headline)
+                    if pageWarnings[page] != nil {
+                        Button(processingPage ? "Распознаём страницу…" : "Распознать страницу заново", action: reprocessPage)
+                            .disabled(processingPage)
+                    }
                     Text(pageWarnings[page] ?? "На этой странице нет распознанных блоков.")
                         .foregroundColor(.secondary)
                     Button("Добавить текст вручную", action: addBlock)
@@ -270,7 +315,11 @@ struct MaterialReviewView: View {
     private func blockDetails(_ block: MaterialBlock) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Picker("Тип", selection: binding(\.kind, of: block)) {
-                ForEach(MaterialBlockKind.allCases) { kind in Text(kind.title).tag(kind) }
+                Section(header: Text("Задачи и упражнения")) { Text("Задача или упражнение").tag(MaterialBlockKind.problem) }
+                Section(header: Text("Экзамен")) { Text("Билет или экзаменационный вопрос").tag(MaterialBlockKind.ticket) }
+                Section(header: Text("Теория")) {
+                    ForEach(MaterialBlockKind.allCases.filter { $0 != .problem && $0 != .ticket }) { kind in Text(kind.title).tag(kind) }
+                }
             }
             Picker("Предмет", selection: binding(\.subjectID, of: block)) {
                 ForEach(workspace.subjects) { subject in Text(subject.name).tag(subject.id) }
@@ -401,9 +450,18 @@ struct MaterialReviewView: View {
             HStack {
                 Button("Закрыть", action: close).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(pending > 0 ? "Сохранить с пометками" : "Сохранить", action: save)
+                if isNew && material.blocks.isEmpty && blocks.count == 1 && blocks[0].text.isEmpty {
+                    Button("Сохранить оригинал") {
+                        checkpoint(0)
+                        blocks[0].text = material.filename
+                        blocks[0].needsReview = true
+                        save()
+                    }
+                } else {
+                    Button(pending > 0 ? "Сохранить с пометками" : "Сохранить", action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(saveRequirement != nil || (!isNew && blocks == material.blocks))
+                }
             }
         }
         .padding()
@@ -411,6 +469,9 @@ struct MaterialReviewView: View {
 
     private var saveRequirement: String? {
         if blocks.contains(where: { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            if isNew && material.blocks.isEmpty && blocks.count == 1 && blocks[0].text.isEmpty {
+                return "Можно сохранить файл под его именем и вернуться к распознаванию позже."
+            }
             return "Заполни или убери пустые блоки."
         }
         return nil
@@ -430,17 +491,35 @@ struct MaterialReviewView: View {
         return (before, after)
     }
 
-    private func binding<Value>(_ path: WritableKeyPath<MaterialBlock, Value>, of snapshot: MaterialBlock) -> Binding<Value> {
+    private func checkpoint(_ index: Int, removing: Int = 1, adding: Int = 1, group: String? = nil) {
+        history.record(blocks, range: index..<(index + removing), replacingWith: adding,
+                       selected: selectedID, page: page, group: group)
+    }
+
+    private func restore(redo: Bool) {
+        let selection = redo ? history.redo(&blocks, selected: selectedID, page: page)
+                             : history.undo(&blocks, selected: selectedID, page: page)
+        guard let selection else { return }
+        select(selection.id, followPage: false)
+        page = selection.page
+    }
+
+    private func binding<Value: Equatable>(_ path: WritableKeyPath<MaterialBlock, Value>, of snapshot: MaterialBlock) -> Binding<Value> {
         Binding {
             blocks.first { $0.id == snapshot.id }?[keyPath: path] ?? snapshot[keyPath: path]
         } set: { value in
             guard let index = blocks.firstIndex(where: { $0.id == snapshot.id }) else { return }
+            guard blocks[index][keyPath: path] != value else { return }
+            let key: AnyKeyPath = path
+            let typing = key == \MaterialBlock.text || key == \MaterialBlock.topic || key == \MaterialBlock.answer
+            checkpoint(index, group: typing ? String(describing: key) : nil)
             blocks[index][keyPath: path] = value
         }
     }
 
     private func editSelected(_ apply: (inout MaterialBlock) -> Void) {
         guard let index = selectedIndex else { return }
+        checkpoint(index)
         apply(&blocks[index])
     }
 
@@ -474,13 +553,16 @@ struct MaterialReviewView: View {
     private func addBlock() {
         guard let selected else { return }
         let block = Self.manualBlock(onPage: page, subjectID: selected.subjectID, topic: selected.topic)
-        blocks.insert(block, at: (selectedIndex ?? (blocks.count - 1)) + 1)
+        let index = (selectedIndex ?? (blocks.count - 1)) + 1
+        checkpoint(index, removing: 0)
+        blocks.insert(block, at: index)
         select(block.id)
     }
 
     private func split() {
         guard let (before, after) = splitParts, let index = selectedIndex else { return }
         let block = blocks[index]
+        checkpoint(index, adding: 2)
         blocks[index].text = before
         let second = MaterialBlock(
             text: after, kind: block.kind, confidence: block.confidence, needsReview: block.needsReview,
@@ -496,12 +578,13 @@ struct MaterialReviewView: View {
             notification = "Назначь соседним блокам один предмет, чтобы объединить их."
             return
         }
-        guard canConsume(removed) else { return }
-
-        blocks[index].text += "\n\n" + removed.text
-        blocks[index].anchors += removed.anchors.filter { !kept.anchors.contains($0) }
-        blocks[index].confidence = [kept.confidence, removed.confidence].compactMap { $0 }.min()
-        blocks[index].needsReview = kept.needsReview || removed.needsReview
+        guard let combined = kept.mergingForReview(removed) else {
+            notification = "У соседнего блока есть ответ, статус или связь с другим блоком."
+            return
+        }
+        guard hasNoIncomingReferences(removed) else { return }
+        checkpoint(index, removing: 2)
+        blocks[index] = combined
         blocks.remove(at: index + 1)
         cursor = nil
         notification = nil
@@ -509,6 +592,7 @@ struct MaterialReviewView: View {
 
     private func remove() {
         guard blocks.count > 1, let index = selectedIndex, let removed = selected, canConsume(removed) else { return }
+        checkpoint(index, adding: 0)
         blocks.remove(at: index)
         selectBlock(at: min(index, blocks.count - 1))
     }
@@ -518,11 +602,15 @@ struct MaterialReviewView: View {
             notification = "У блока есть заметки, статус или связи. Сначала перенеси эти данные."
             return false
         }
+        return hasNoIncomingReferences(block)
+    }
+
+    private func hasNoIncomingReferences(_ block: MaterialBlock) -> Bool {
         do {
             let saved = try workspace.store.materialSummaries(subjectID: block.subjectID)
                 .filter { $0.id != material.id }.flatMap(\.blocks)
             guard !(blocks + saved).contains(where: { $0.relatedBlockIDs.contains(block.id) }) else {
-                notification = "Этот блок связан с билетом. Сначала удали связь из билета."
+                notification = "На этот блок есть ссылка. Сначала проверь связь в исходном блоке."
                 return false
             }
             return true
@@ -580,10 +668,27 @@ struct MaterialReviewView: View {
         notification = nil
     }
 
+    @ViewBuilder private func scannedLine(_ scan: CGImage, region: MaterialRegion) -> some View {
+        let bounds = CGRect(x: 0, y: 0, width: scan.width, height: scan.height)
+        let area = CGRect(x: region.x * bounds.width, y: region.y * bounds.height,
+                          width: region.width * bounds.width, height: region.height * bounds.height)
+        let crop = area.insetBy(dx: -6, dy: -3).integral.intersection(bounds)
+        if !crop.isEmpty, let line = scan.cropping(to: crop) {
+            ScrollView(.horizontal, showsIndicators: true) {
+                Image(decorative: line, scale: 1)
+                    .resizable().scaledToFit().frame(height: 32)
+            }
+            .background(Color.white)
+            .accessibilityLabel("Строка в оригинале")
+        }
+    }
+
     private struct PageDraft: Identifiable {
         let id = UUID()
         let page: Int
-        let targetID: UUID
+        let targetID: UUID?
+        let scan: CGImage?
+        var isPrintedDraft: Bool { scan != nil }
         var blocks: [MaterialBlock]
     }
 
@@ -594,34 +699,43 @@ struct MaterialReviewView: View {
         let topic = current.topic
         let data = material.original
         let kind = ImportKind(rawValue: material.kind.rawValue) ?? .image
-        let isLecture = material.filename.range(of: #"^(?:lec(?:ture)?|лекци[яи])[- _]?[0-9]"#,
-                                               options: [.regularExpression, .caseInsensitive]) != nil
+        let filename = material.filename
+        let isLecture = MaterialImporter.isLectureFilename(filename)
         processingPage = true
         Task {
             defer { processingPage = false }
             do {
-                let result = try await Task.detached(priority: .userInitiated) {
-                    try MaterialImporter.readPage(data: data, kind: kind, page: number,
+                let (result, scan) = try await Task.detached(priority: .userInitiated) {
+                    let result = try MaterialImporter.readPage(data: data, kind: kind, page: number, filename: filename,
                                                   numberedItemsAreProblems: !isLecture)
+                    let scan = result.isPrintedDraft
+                        ? try MaterialImporter.preview(data: data, kind: kind, page: number) : nil
+                    return (result, scan)
                 }.value
-                if let failure = result.ocrFailure {
+                pageWarnings[number] = result.ocrFailure
+                if let failure = result.ocrFailure, !result.isPrintedDraft {
                     notification = failure
                     return
                 }
-                let proposed = result.blocks.map { block in
+                var proposed = result.blocks.map { block in
                     let region = block.region.map {
                         MaterialRegion(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height)
                     }
                     return MaterialBlock(text: block.text,
-                                         kind: MaterialBlockKind(rawValue: block.kind.rawValue) ?? .text,
+                                         kind: result.isPrintedDraft ? .text : studyBlockKind(MaterialBlockKind(rawValue: block.kind.rawValue) ?? .text, text: block.text, filename: material.filename),
                                          confidence: block.confidence, needsReview: block.needsReview,
                                          anchors: [MaterialAnchor(page: number, region: region)],
                                          subjectID: subjectID, topic: topic)
                 }
+                MaterialBlock.linkImportedProofs(&proposed)
                 if proposed.isEmpty {
                     notification = "На странице не найдено текста."
                 } else {
-                    pageDraft = PageDraft(page: number, targetID: current.id, blocks: proposed)
+                    let samePage = !current.anchors.isEmpty && current.anchors.allSatisfy { $0.page == number }
+                    let unchanged = blocks.contains(current)
+                    let canReplace = !result.isPrintedDraft && samePage && unchanged
+                    pageDraft = PageDraft(page: number, targetID: canReplace ? current.id : nil,
+                                          scan: scan, blocks: proposed)
                 }
             } catch {
                 showError(error, operation: "Не удалось распознать страницу")
@@ -634,7 +748,7 @@ struct MaterialReviewView: View {
         do {
             var updated = material
             updated.blocks = blocks
-            try workspace.store.saveMaterial(updated)
+            try workspace.store.saveMaterial(updated, reprocessed: reprocessed)
             workspace.logger.record(category: .importing, message: isNew ? "Материал сохранён" : "Материал обновлён",
                                     details: ["страниц": String(material.pageCount), "блоков": String(blocks.count)])
             onSave()
@@ -665,7 +779,7 @@ struct MaterialReviewView: View {
                          primaryButton: .destructive(Text("Закрыть")) { presentation.wrappedValue.dismiss() },
                          secondaryButton: .cancel(Text("Продолжить ревью")))
         case .remove:
-            return Alert(title: Text("Убрать выбранный блок?"), message: Text("Исходный файл останется в материале."),
+            return Alert(title: Text("Убрать выбранный блок?"), message: Text("До сохранения блок можно вернуть стрелкой отмены. Исходный файл останется в материале."),
                          primaryButton: .destructive(Text("Убрать"), action: remove), secondaryButton: .cancel(Text("Отмена")))
         case .merge:
             return Alert(title: Text("Объединить два блока?"), message: Text("Тип и тема останутся от выбранного блока. Обе привязки к источнику сохранятся."),
@@ -703,6 +817,7 @@ struct MaterialPageSource: View {
     @State private var zoom = SourceZoom.width
 
     private enum SourceZoom: String, CaseIterable {
+        case selection = "Область блока"
         case page = "Страница"
         case width = "По ширине"
         case content = "По содержимому"
@@ -710,13 +825,22 @@ struct MaterialPageSource: View {
     }
 
     init(data: Data, kind: MaterialFileKind, page: Binding<Int>, pageCount: Int,
-         regions: [MaterialRegion], warning: String?) {
+         regions: [MaterialRegion], warning: String?, focusRegion: Bool = false) {
+        _zoom = State(initialValue: focusRegion && !regions.isEmpty ? .selection : .width)
         self.data = data
         self.kind = kind
         self._page = page
         self.pageCount = pageCount
         self.regions = regions
         self.warning = warning
+    }
+
+    private var selectionViewport: CGRect {
+        let page = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let bounds = regions.reduce(CGRect.null) { area, r in
+            area.union(CGRect(x: r.x, y: r.y, width: r.width, height: r.height))
+        }.insetBy(dx: -0.035, dy: -0.035).intersection(page)
+        return bounds.isEmpty ? page : bounds
     }
 
     var body: some View {
@@ -757,7 +881,7 @@ struct MaterialPageSource: View {
 
             if let preview {
                 GeometryReader { geometry in
-                    let viewport = zoom == .content ? (contentViewport ?? CGRect(x: 0, y: 0, width: 1, height: 1)) : CGRect(x: 0, y: 0, width: 1, height: 1)
+                    let viewport = zoom == .selection ? selectionViewport : zoom == .content ? (contentViewport ?? CGRect(x: 0, y: 0, width: 1, height: 1)) : CGRect(x: 0, y: 0, width: 1, height: 1)
                     let ratio = CGFloat(preview.width) * viewport.width / (CGFloat(preview.height) * viewport.height)
                     let available = max(1, geometry.size.width)
                     let width = zoom == .page ? min(available, max(1, geometry.size.height) * ratio)

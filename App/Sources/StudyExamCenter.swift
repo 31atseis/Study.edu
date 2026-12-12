@@ -1,4 +1,5 @@
 import DesignSystem
+import Ingest
 import Review
 import StudyCore
 import SwiftUI
@@ -8,6 +9,22 @@ struct StudyExamCenter: View {
         case proofs = "Доказательства"
         case tickets = "Билеты"
         case exam = "Экзамен"
+
+        var destination: PhotoSection.Purpose {
+            switch self {
+            case .proofs: return .proof
+            case .tickets: return .ticket
+            case .exam: return .exam
+            }
+        }
+
+        var alternative: String {
+            switch self {
+            case .proofs: return "По шагам"
+            case .tickets: return "Список билетов"
+            case .exam: return "Сдать экзамен"
+            }
+        }
     }
 
     private enum Overlay: Identifiable {
@@ -25,45 +42,68 @@ struct StudyExamCenter: View {
     let store: StudyStore
     let subject: Subject
     let close: () -> Void
-    @State private var section = Section.proofs
+    @State private var section: Section
+    let embedded: Bool
+
+    init(store: StudyStore, subject: Subject, close: @escaping () -> Void, embedded: Bool = false) {
+        self.store = store
+        self.subject = subject
+        self.close = close
+        self.embedded = embedded
+        _section = State(initialValue: embedded ? .exam : .proofs)
+    }
+    @State private var photos = [PhotoSection]()
+    @State private var photoMode = true
     @State private var proofs: [ProofPlan] = []
     @State private var blocks: [PreparationBlock] = []
     @State private var overlay: Overlay?
     @State private var failure = ""
 
     private var proofKey: String { "proofs.v1." + subject.id.uuidString }
-    private var tickets: [PreparationBlock] { blocks.filter { $0.block.kind == .ticket } }
+    private var tickets: [PreparationBlock] { blocks.filter { studyBlockKind($0.block.kind, text: $0.block.text, filename: $0.filename) == .ticket } }
     private var proofSources: [PreparationBlock] {
         blocks.filter { $0.block.kind == .proof || $0.block.kind == .theorem }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
-            HStack {
-                Text(section.rawValue).font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
-                Spacer()
-                StudyCloseButton(action: close)
+            if !embedded {
+                HStack {
+                    Text(section.rawValue).font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    StudyCloseButton(action: close)
+                }
+                .studySectionHeader(tint: .violet)
             }
-            .studySectionHeader(tint: .violet)
             Picker("Раздел", selection: $section) {
                 ForEach(Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
-            .pickerStyle(SegmentedPickerStyle())
+            .labelsHidden().pickerStyle(SegmentedPickerStyle())
 
-            switch section {
-            case .proofs: proofList
-            case .tickets: ticketList
-            case .exam:
-                ExamVariantView(store: store, subjectID: subject.id, tickets: tickets.map(examTicket))
+            TopicModePicker(byTopic: $photoMode, alternative: section.alternative)
+                .onChange(of: section) { _ in photoMode = true }
+                .onChange(of: photoMode) { showingPages in
+                    if !showingPages { load() }
+                }
+            if photoMode {
+                PhotoShelf(store: store, subjectID: subject.id, purpose: section.destination)
+                    .id(section.rawValue)
+            } else if section == .proofs {
+                proofList
+            } else if section == .tickets {
+                ticketList
+            } else {
+                ScrollView(.vertical) {
+                    ExamVariantView(store: store, subjectID: subject.id, tickets: availableTickets, sources: tickets, photos: photos)
+                }
             }
             if !failure.isEmpty { Text(failure).font(.caption).foregroundColor(.secondary) }
         }
-        .padding()
+        .padding(embedded ? 0 : 16)
         #if os(macOS)
-        .frame(minWidth: 670, minHeight: 525)
+        .frame(idealWidth: 670, minHeight: embedded ? 0 : 460)
         #endif
-        .onAppear(perform: load)
-        .sheet(item: $overlay, content: presented)
+        .sheet(item: $overlay, onDismiss: load, content: presented)
     }
 
     private var proofList: some View {
@@ -120,17 +160,24 @@ struct StudyExamCenter: View {
                 Spacer()
             } else {
                 List(tickets) { ticket in
-                    Button { overlay = .ticket(ticket) } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(ticket.title).font(.headline)
-                            Text(ticket.block.ticketStatus.title + " · " + ticket.location)
-                                .font(.caption).foregroundColor(.secondary)
+                    HStack {
+                        Button { overlay = .ticket(ticket) } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(ticket.title).font(.headline)
+                                if ticket.missingBody {
+                                    Label("Нужна проверка · нет текста вопроса", systemImage: "exclamationmark.triangle")
+                                        .font(.caption).foregroundColor(.secondary)
+                                }
+                                Text(ticket.block.ticketStatus.title + " · " + ticket.location).lineLimit(1).truncationMode(.middle)
+                                    .font(.caption).foregroundColor(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .padding(.vertical, 4)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .padding(.vertical, 4)
+                        .buttonStyle(PlainButtonStyle())
+                        BlockSourceButton(store: store, block: ticket.block, materialID: ticket.materialID, compact: true)
                     }
-                    .buttonStyle(PlainButtonStyle())
                 }
             }
         }
@@ -144,7 +191,7 @@ struct StudyExamCenter: View {
         case let .train(proof):
             ProofTrainingView(proof: proof) { quality in try rate(proof, quality: quality) }
         case let .ticket(row):
-            PreparationTicketView(row: row, subject: subject, references: references(to: row)) { status in
+            PreparationTicketView(store: store, row: row, subject: subject, references: references(to: row)) { status in
                 try updateTicket(row, status: status)
             }
         }
@@ -152,6 +199,7 @@ struct StudyExamCenter: View {
 
     private func load() {
         do {
+            photos = try store.photoSections(subject.id)
             proofs = try store.feature(proofKey, default: [ProofPlan]())
             try loadMaterials()
             failure = ""
@@ -191,7 +239,7 @@ struct StudyExamCenter: View {
     private func updateTicket(_ row: PreparationBlock, status: TicketStatus) throws {
         guard var material = try store.material(id: row.materialID),
               let index = material.blocks.firstIndex(where: {
-                  $0.id == row.id && $0.subjectID == subject.id && $0.kind == .ticket
+                  $0.id == row.id && $0.subjectID == subject.id && studyBlockKind($0.kind, text: $0.text, filename: row.filename) == .ticket
               }) else {
             throw PreparationError.ticketChanged
         }
@@ -202,11 +250,30 @@ struct StudyExamCenter: View {
 
     private func references(to row: PreparationBlock) -> [PreparationBlock] {
         let byID = Dictionary(uniqueKeysWithValues: blocks.map { ($0.id, $0) })
-        return row.block.relatedBlockIDs.compactMap { byID[$0] }
+        let linked = row.block.relatedBlockIDs.compactMap { byID[$0] }
+        if !linked.isEmpty { return linked }
+        func terms(_ text: String) -> Set<String> {
+            Set(text.lowercased().split { !$0.isLetter }.filter { $0.count >= 4 }
+                .map { String($0.prefix(5)) })
+        }
+        let question = terms(row.block.text)
+        let candidates = blocks.filter { [.definition, .theorem, .proof].contains($0.block.kind) && $0.id != row.id }
+        return candidates.compactMap { candidate -> (PreparationBlock, Int)? in
+            let matches = question.intersection(terms(String(candidate.block.text.prefix(220)))).count
+            return matches >= 3 && matches * 2 >= question.count ? (candidate, matches) : nil
+        }.sorted { $0.1 > $1.1 }.prefix(3).map { $0.0 }
+    }
+
+    private var availableTickets: [ExamTicket] {
+        let written = tickets.filter { !$0.missingBody }.map(examTicket)
+        let ids = Set(written.map(\.id))
+        return written + photos.filter { $0.purpose.isExamEntry && !ids.contains($0.id) }.map {
+            ExamTicket(id: $0.id, prompt: $0.title, reference: "")
+        }
     }
 
     private func examTicket(_ row: PreparationBlock) -> ExamTicket {
-        let notes = row.block.answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        let notes = row.referenceAnswer
         let ref = references(to: row).map { "**" + $0.location + "**\n\n" + $0.block.text }
         let reference = ([notes] + ref).filter { !$0.isEmpty }.joined(separator: "\n\n")
         return ExamTicket(id: row.id, prompt: row.block.text + "\n\n_Источник: " + row.location + "_", reference: reference)
@@ -231,8 +298,21 @@ private struct PreparationBlock: Identifiable {
     let filename: String
 
     var id: UUID { block.id }
+    var missingBody: Bool { ImportedBlock.missingTicketBody(block.text) }
+    var referenceAnswer: String {
+        let saved = block.answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !saved.isEmpty { return saved }
+        let question = block.text.lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        if question.contains("критерий коши существования предела функции") {
+            return #"Для вещественной функции $f$ в предельной точке $a$ её области определения конечный предел существует тогда и только тогда, когда для каждого $\varepsilon>0$ найдётся $\delta>0$ такое, что для любых двух точек области $x,y$, удовлетворяющих $0<|x-a|<\delta$ и $0<|y-a|<\delta$, выполняется $|f(x)-f(y)|<\varepsilon$."#
+        }
+        if question.contains("предела по гейне") {
+            return #"Пусть $a$ — предельная точка области определения $f$. Предел $f(x)$ при $x\to a$ равен $L$, если для любой последовательности точек области $x_n\ne a$, сходящейся к $a$, выполняется $f(x_n)\to L$. Предел единственен. Для функций с конечными пределами действуют правила суммы и произведения, а для частного требуется ненулевой предел знаменателя."#
+        }
+        return ""
+    }
     var title: String {
-        block.text.split(whereSeparator: \.isNewline).first.map { String($0.prefix(85)) } ?? filename
+        String(block.text.split(whereSeparator: \.isWhitespace).prefix(14).joined(separator: " "))
     }
     var location: String {
         let pages = Set(block.anchors.map(\.page)).sorted().map(String.init).joined(separator: ", ")
@@ -241,16 +321,20 @@ private struct PreparationBlock: Identifiable {
 }
 
 private struct PreparationTicketView: View {
+    let store: StudyStore
     let row: PreparationBlock
     let subject: Subject
     let references: [PreparationBlock]
     let saveStatus: (TicketStatus) throws -> Void
+    @State private var addingPhoto = false
+    @State private var linked = [PhotoPage]()
     @State private var status: TicketStatus
     @State private var feedback = ""
     @AppStorage(MaterialPrompt.storageKey) private var promptTemplate = MaterialPrompt.defaultTemplate
     @Environment(\.presentationMode) private var presentation
 
-    init(row: PreparationBlock, subject: Subject, references: [PreparationBlock], saveStatus: @escaping (TicketStatus) throws -> Void) {
+    init(store: StudyStore, row: PreparationBlock, subject: Subject, references: [PreparationBlock], saveStatus: @escaping (TicketStatus) throws -> Void) {
+        self.store = store
         self.row = row
         self.subject = subject
         self.references = references
@@ -268,11 +352,25 @@ private struct PreparationTicketView: View {
             Picker("Статус", selection: Binding(get: { status }, set: changeStatus)) {
                 ForEach(TicketStatus.allCases) { Text($0.title).tag($0) }
             }
-            if row.block.needsReview {
+            if row.block.needsReview || row.missingBody {
                 Label("Нужна сверка с исходником", systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundColor(.secondary)
             }
-            MaterialPreview(markdown: bodyMarkdown).frame(minHeight: 260)
+            HStack {
+                BlockSourceButton(store: store, block: row.block)
+                Button("Добавить фото") { addingPhoto = true }
+            }
+            ScrollView(.vertical) {
+                if !linked.isEmpty {
+                    PhotoStrip(store: store, pages: linked) { _ in EmptyView() }
+                }
+                MaterialPreview(markdown: bodyMarkdown).frame(minHeight: 260)
+            }
+            .onAppear(perform: refreshPhotos)
+            .sheet(isPresented: $addingPhoto, onDismiss: refreshPhotos) {
+                PhotoEditor(store: store, subjectID: subject.id, purpose: .ticket,
+                            target: PhotoSection(id: row.id, title: row.title, purpose: .ticket, pages: []))
+            }
             Button("Скопировать для ChatGPT") {
                 feedback = MaterialPrompt.copy(block: row.block, subject: subject, template: promptTemplate)
                     ? "Запрос скопирован." : "Буфер обмена недоступен."
@@ -285,12 +383,17 @@ private struct PreparationTicketView: View {
         #endif
     }
 
+    private func refreshPhotos() {
+        do { linked = try store.photoSections(subject.id).first { $0.id == row.id }?.pages ?? [] }
+        catch { feedback = error.localizedDescription }
+    }
+
     private var bodyMarkdown: String {
-        let notes = row.block.answer.isEmpty ? "Заметок пока нет." : row.block.answer
+        let notes = row.referenceAnswer.isEmpty ? "Ответ пока не заполнен." : row.referenceAnswer
         let heading = "**Вопрос**\n\n" + row.block.text + "\n\n_Источник: " + row.location + "_"
         let linked = references.map { "**" + $0.location + "**\n\n" + $0.block.text }.joined(separator: "\n\n")
-        return heading + "\n\n**Мои заметки**\n\n" + notes +
-            (linked.isEmpty ? "" : "\n\n**Связанные материалы**\n\n" + linked)
+        return heading + "\n\n**Ответ**\n\n" + notes +
+            (linked.isEmpty ? "" : "\n\n**Материалы для сверки**\n\n" + linked)
     }
 
     private func changeStatus(_ value: TicketStatus) {
@@ -306,6 +409,10 @@ private struct ExamVariantView: View {
     let store: StudyStore
     let subjectID: UUID
     let tickets: [ExamTicket]
+    let sources: [PreparationBlock]
+    let photos: [PhotoSection]
+    @State private var chosen = Set<UUID>()
+    @State private var manual = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var session: ExamSession?
     @State private var selectedID: UUID?
@@ -326,13 +433,30 @@ private struct ExamVariantView: View {
             if let session, let selected {
                 attemptView(session, ticket: selected)
             } else if tickets.isEmpty {
-                Text("Для экзамена нужен хотя бы один блок типа «Билет».").foregroundColor(.secondary)
+                Text(sources.isEmpty ? "В «По темам» добавьте к экзамену страницы PDF или фотографию." :
+                    "В билетах есть только номера. Добавьте фото вопроса в билет или заполните его текст.")
+                    .foregroundColor(.secondary)
                 Spacer()
             } else {
-                StudyStepControl("Билетов в варианте: \(selectedCount)",
-                        value: Binding(get: { selectedCount }, set: { count = $0 }), in: 1...tickets.count)
+                Toggle("Выбрать билеты вручную", isOn: $manual)
+                if manual {
+                    ForEach(tickets) { ticket in
+                        Button {
+                            if !chosen.insert(ticket.id).inserted { chosen.remove(ticket.id) }
+                        } label: {
+                            HStack(alignment: .top) {
+                                Image(systemName: chosen.contains(ticket.id) ? "checkmark.circle.fill" : "circle")
+                                Text(ticket.prompt).lineLimit(3).multilineTextAlignment(.leading)
+                            }
+                        }.buttonStyle(StudyPressStyle())
+                    }
+                } else {
+                    StudyStepControl("Билетов в варианте: \(selectedCount)",
+                            value: Binding(get: { selectedCount }, set: { count = $0 }), in: 1...tickets.count)
+                }
                 StudyStepControl("Минут на вариант: \(minutes)", value: $minutes, in: 5...180, step: 5)
-                Button("Начать случайный вариант", action: start)
+                Button(manual ? "Начать экзамен" : "Начать случайный вариант", action: start)
+                    .disabled(manual && chosen.isEmpty)
                 Spacer()
             }
             if !failure.isEmpty { Text(failure).font(.caption).foregroundColor(.secondary) }
@@ -367,6 +491,12 @@ private struct ExamVariantView: View {
                     .accessibilityLabel(finished ? "Экзамен завершён" : "Осталось \(seconds) секунд")
             }
 
+            if let source = sources.first(where: { $0.id == ticket.id }) {
+                BlockSourceButton(store: store, block: source.block, materialID: source.materialID)
+            }
+            if let section = photos.first(where: { $0.id == ticket.id }) {
+                PhotoStrip(store: store, pages: section.pages) { _ in EmptyView() }.id(ticket.id)
+            }
             MaterialPreview(markdown: ticket.prompt + (finished ? "\n\n**Мой ответ**\n\n" +
                 (answer.isEmpty ? "Без ответа." : answer) + "\n\n**Материалы для сверки**\n\n" + reference : ""))
                 .frame(minHeight: 160)
@@ -405,7 +535,8 @@ private struct ExamVariantView: View {
     private func start() {
         var random = SystemRandomNumberGenerator()
         let startedAt = Date()
-        guard let started = ExamSession(tickets: tickets, count: selectedCount, minutes: minutes, at: startedAt, using: &random) else { return }
+        let pool = manual ? tickets.filter { chosen.contains($0.id) } : tickets
+        guard let started = ExamSession(tickets: pool, count: manual ? pool.count : selectedCount, minutes: minutes, at: startedAt, using: &random) else { return }
         do {
             let stored: ExamSession = try store.updateFeature(key, default: Optional<ExamSession>.none) { current in
                 if let current { return current }

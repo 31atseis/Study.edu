@@ -36,7 +36,8 @@ let package = Package(
             name: "StudyIntegrationTests",
             dependencies: [
                 .product(name: "StudyCore", package: "Core"),
-                .product(name: "DevConsole", package: "DevConsole")
+                .product(name: "DevConsole", package: "DevConsole"),
+                .product(name: "Ingest", package: "Ingest")
             ],
             path: "App/Tests"
         )

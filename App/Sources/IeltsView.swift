@@ -336,3 +336,74 @@ private struct IeltsEditor: View {
         do { try save(item) } catch { failure = error.localizedDescription }
     }
 }
+
+struct SubjectAudioView: View {
+    private struct Track: Codable, Identifiable {
+        let id: UUID
+        let name: String
+        let data: Data
+    }
+
+    let store: StudyStore
+    let subject: Subject
+    let close: () -> Void
+    @State private var names: [UUID: String] = [:]
+    @State private var importing = false
+    @State private var player: AVAudioPlayer?
+    @State private var message = ""
+    private var key: String { "subject-audio.v1." + subject.id.uuidString }
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            HStack {
+                Text("Аудирование · " + subject.name).font(.headline)
+                Spacer()
+                StudyCloseButton(action: close)
+            }
+            Button("Добавить аудиофайл") { importing = true }
+            if names.isEmpty { Text("Выбери запись для аудирования размером до 25 МБ.") }
+            List(names.keys.sorted { (names[$0] ?? "") < (names[$1] ?? "") }, id: \.self) { id in
+                Button { play(id) } label: { Label(names[id] ?? "", systemImage: "play.circle") }
+            }
+            if player != nil {
+                Button("Остановить") { player?.stop(); player = nil }
+            }
+            if !message.isEmpty { Text(message).font(.caption) }
+        }
+        .padding()
+        .onAppear {
+            do { names = try store.feature(key, default: [Track]()).reduce(into: [:]) { $0[$1.id] = $1.name } }
+            catch { message = error.localizedDescription }
+        }
+        .onDisappear { player?.stop() }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio]) { result in
+            do {
+                let url = try result.get()
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                let handle = try FileHandle(forReadingFrom: url)
+                defer { try? handle.close() }
+                let limit = 25 * 1024 * 1024
+                guard let data = try handle.read(upToCount: limit + 1), !data.isEmpty, data.count <= limit else {
+                    message = "Выбери непустой аудиофайл размером до 25 МБ."
+                    return
+                }
+                _ = try AVAudioPlayer(data: data)
+                let track = Track(id: UUID(), name: url.lastPathComponent, data: data)
+                try store.updateFeature(key, default: [Track]()) { $0.append(track) }
+                names[track.id] = track.name
+                message = ""
+            } catch { message = error.localizedDescription }
+        }
+    }
+
+    private func play(_ id: UUID) {
+        do {
+            let tracks = try store.feature(key, default: [Track]())
+            guard let track = tracks.first(where: { $0.id == id }) else { return }
+            player?.stop()
+            player = try AVAudioPlayer(data: track.data)
+            message = player?.play() == true ? "" : "Не удалось воспроизвести запись."
+        } catch { message = error.localizedDescription }
+    }
+}

@@ -13,7 +13,31 @@ struct ProblemPractice: View {
 
     let store: StudyStore
     let close: () -> Void
-    let initialSubject: ProblemSubject
+    let materialSubject: Subject
+    let initialSubject: ProblemSubject?
+    private enum PracticeTab: String, CaseIterable {
+        case bank = "Задачи", theory = "Теория", exam = "Экзамен", generator = "Тренажёр"
+
+        var symbol: String {
+            switch self {
+            case .bank: return "list.bullet"
+            case .theory: return "book"
+            case .exam: return "doc.text"
+            case .generator: return "function"
+            }
+        }
+    }
+
+    @StateObject private var bankDraft = BankPracticeDraft()
+    @State private var currentTab: PracticeTab = .bank
+    @State private var theoryPages = true
+    @State private var trainingPages = true
+    @Environment(\.sizeCategory) private var sizeCategory
+    @Environment(\.colorScheme) private var scheme
+    @State private var theory: [MaterialBlock] = []
+    @State private var theoryIndex = 0
+    @State private var theoryError = ""
+    @State private var reveal = false
     @State private var subject = ProblemSubject.calculus
     @State private var difficulty = 2
     @State private var focusMode = false
@@ -38,65 +62,201 @@ struct ProblemPractice: View {
     private var available: [any ProblemTemplate] { templates.filter { $0.subject == subject } }
 
     var body: some View {
-        ScrollView {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Практика").font(StudyTheme.sectionTitle).accessibilityAddTraits(.isHeader)
-                Spacer()
-                #if os(macOS)
-                Button(focusMode ? "Выйти из фокуса" : "Фокус") { focusMode.toggle() }
-                    .keyboardShortcut("f", modifiers: [.command, .shift])
-                #endif
-                StudyCloseButton(action: close)
-            }
-            .studySectionHeader(tint: .lime)
-            StudyFocusTimer(store: store)
-            if !focusMode {
-                VStack(alignment: .leading, spacing: 8) {
-                    Picker("Предмет", selection: $subject) {
-                        ForEach(ProblemSubject.allCases.filter { kind in templates.contains { $0.subject == kind } }, id: \.self) {
-                            Text($0.title).tag($0)
+        GeometryReader { bounds in
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("Практика").font(StudyTheme.sectionTitle).lineLimit(1).minimumScaleFactor(0.7)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    if currentTab == .generator && !trainingPages {
+                        Button { focusMode.toggle() } label: {
+                            Label(focusMode ? "Выйти из фокуса" : "Фокус", systemImage: focusMode ? "eye" : "scope")
+                                .font(.subheadline).lineLimit(1)
+                                .frame(minHeight: 44).contentShape(Rectangle())
                         }
+                        .buttonStyle(StudyPressStyle())
+                        .keyboardShortcut("f", modifiers: [.command, .shift])
+                        .layoutPriority(1)
                     }
-                    Picker("Сложность", selection: $difficulty) {
-                        ForEach(1...5, id: \.self) { Text(String($0)).tag($0) }
+                    Button(action: close) {
+                        Image(systemName: "xmark").font(.headline)
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
-                    Picker("Режим", selection: $mode) {
-                        ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(SegmentedPickerStyle())
+                    .buttonStyle(StudyPressStyle()).accessibilityLabel("Закрыть")
+                    .keyboardShortcut(.cancelAction).layoutPriority(2)
                 }
-                .studySectionHeader(tint: .sky)
-            }
-
-            if let current { taskView(current) } else {
-                Button("Начать практику") { issue() }
-                    .buttonStyle(StudyPrimaryAction())
-                Spacer()
-            }
-
-            if !feedback.isEmpty {
-                Label(feedback, systemImage: checked ? "checkmark.bubble" : "info.circle")
-                    .font(.callout).fixedSize(horizontal: false, vertical: true)
-            }
-            if !notice.isEmpty { Text(notice).font(.caption).foregroundColor(.secondary) }
-            if !focusMode {
-                Button("План экзамена") {
-                    loadExamPlan()
-                    showsExamPlan = true
+                practiceTabs(compact: bounds.size.width < 540 || sizeCategory.isAccessibilityCategory)
+                switch currentTab {
+                case .bank:
+                    ProblemBankView(store: store, subject: materialSubject, close: close, embedded: true, draft: bankDraft)
+                case .exam:
+                    StudyExamCenter(store: store, subject: materialSubject, close: close, embedded: true)
+                case .theory:
+                    TopicModePicker(byTopic: $theoryPages, alternative: "Карточки")
+                    if theoryPages {
+                        PhotoShelf(store: store, subjectID: materialSubject.id, purpose: .theory)
+                    } else {
+                        practiceScroll { theoryContent }
+                            .onAppear(perform: loadTheory)
+                    }
+                case .generator:
+                    if initialSubject != nil { TopicModePicker(byTopic: $trainingPages, alternative: "Генератор") }
+                    if trainingPages {
+                        PhotoShelf(store: store, subjectID: materialSubject.id, purpose: .training)
+                    } else {
+                        practiceScroll { generatorContent }
+                    }
                 }
             }
+            .padding(.horizontal, bounds.size.width < 540 ? 14 : 24)
+            .padding(.vertical, 14)
+            .frame(width: bounds.size.width, height: bounds.size.height, alignment: .topLeading)
         }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        }
+        .background(StudyTheme.canvas(for: scheme))
         #if os(macOS)
-        .frame(minWidth: 620, minHeight: 500)
+        .frame(minWidth: 420, idealWidth: 740, maxWidth: .infinity, minHeight: 360, idealHeight: 600, maxHeight: .infinity)
         #endif
-        .onAppear { subject = initialSubject }
+        .onAppear {
+            if let initialSubject { subject = initialSubject }
+        }
         .onChange(of: subject) { _ in clear() }
         .onChange(of: difficulty) { _ in clear() }
         .sheet(isPresented: $showsExamPlan) { examPlan }
+    }
+
+    private func practiceScroll<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 14, content: content)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 16)
+        }
+    }
+
+    private func loadTheory() {
+        do {
+            let cards = try store.materialSummaries(subjectID: materialSubject.id).flatMap { source in
+                source.blocks.filter { [.definition, .theorem, .proof].contains(studyBlockKind($0.kind, text: $0.text, filename: source.filename)) }
+            }
+            if cards != theory {
+                theory = cards
+                theoryIndex = 0
+                reveal = false
+            }
+            theoryError = ""
+        } catch { theoryError = error.localizedDescription }
+    }
+
+    private func practiceTabs(compact: Bool) -> some View {
+        HStack(spacing: 0) {
+            ForEach(PracticeTab.allCases, id: \.self) { item in
+                let selected = item == currentTab
+                Button { currentTab = item } label: {
+                    VStack(spacing: 6) {
+                        HStack(spacing: 6) {
+                            if !compact || sizeCategory.isAccessibilityCategory { Image(systemName: item.symbol) }
+                            if !sizeCategory.isAccessibilityCategory {
+                                Text(item.rawValue).font(compact ? .caption : .subheadline)
+                                    .lineLimit(1).minimumScaleFactor(0.75)
+                            }
+                        }
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        Rectangle().fill(selected ? StudyTheme.accent(for: scheme) : Color.primary.opacity(0.12))
+                            .frame(height: 2)
+                    }
+                    .foregroundColor(selected ? .primary : .secondary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainButtonStyle())
+                .accessibilityLabel(item.rawValue)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+
+    @ViewBuilder private var theoryContent: some View {
+        if !theoryError.isEmpty { Text(theoryError) }
+        else if theory.indices.contains(theoryIndex) {
+            let block = theory[theoryIndex]
+            Text("Карточка \(theoryIndex + 1) из \(theory.count)").font(.caption).foregroundColor(.secondary)
+            Text(block.kind == .proof ? "Восстановите доказательство" : "Воспроизведите по памяти").font(.headline)
+            MaterialPreview(markdown: block.studyPrompt(in: theory)).frame(minHeight: 80)
+            BlockSourceButton(store: store, block: block)
+            if reveal { MaterialPreview(markdown: block.text).frame(minHeight: 180) }
+            Button(reveal ? "Следующая карточка" : "Показать текст источника") {
+                if reveal { theoryIndex = (theoryIndex + 1) % theory.count }
+                reveal.toggle()
+            }.buttonStyle(StudyPrimaryAction())
+        } else { Text("В материалах предмета пока нет определений, теорем или доказательств.") }
+    }
+
+    @ViewBuilder private var generatorContent: some View {
+        if !focusMode {
+            VStack(spacing: 0) {
+                practiceChoice("Предмет", value: subject.title) {
+                    ForEach(ProblemSubject.allCases.filter { kind in templates.contains { $0.subject == kind } }, id: \.self) { kind in
+                        Button(kind.title) { subject = kind }
+                    }
+                }
+                Divider()
+                practiceChoice("Сложность", value: "\(difficulty) из 5") {
+                    ForEach(1...5, id: \.self) { level in
+                        Button(String(level)) { difficulty = level }
+                    }
+                }
+                Divider()
+                practiceChoice("Режим", value: mode.rawValue) {
+                    ForEach(Mode.allCases, id: \.self) { option in
+                        Button(option.rawValue) { mode = option }
+                    }
+                }
+            }
+        }
+        if current == nil {
+            Button("Начать практику") { issue() }
+                .buttonStyle(StudyPrimaryAction())
+        }
+        if !focusMode { StudyFocusTimer(store: store) }
+        if let current { taskView(current) }
+        if !feedback.isEmpty {
+            Label(feedback, systemImage: checked ? "checkmark.bubble" : "info.circle")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+        }
+        if !notice.isEmpty { Text(notice).font(.caption).foregroundColor(.secondary) }
+        if !focusMode {
+            Button {
+                loadExamPlan()
+                showsExamPlan = true
+            } label: {
+                Label("План экзамена", systemImage: "calendar").frame(minHeight: 44)
+            }.buttonStyle(StudyPressStyle())
+        }
+    }
+
+    private func practiceChoice<Options: View>(_ name: String, value: String,
+                                               @ViewBuilder options: () -> Options) -> some View {
+        let menu = Menu(content: options) {
+            Label(value, systemImage: "chevron.down")
+        }
+        #if os(macOS)
+        .menuStyle(BorderlessButtonMenuStyle(showsMenuIndicator: false))
+        #endif
+        .accessibilityLabel(name)
+        .accessibilityValue(value)
+        return Group {
+            if sizeCategory.isAccessibilityCategory {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(name).foregroundColor(.secondary)
+                    menu
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack {
+                    Text(name).foregroundColor(.secondary).frame(minWidth: 86, alignment: .leading)
+                    Spacer(minLength: 4)
+                    menu.fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }.frame(minHeight: 44)
     }
 
     private func taskView(_ problem: Problem) -> some View {

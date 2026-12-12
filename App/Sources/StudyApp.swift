@@ -31,6 +31,9 @@ struct StudyApp: App {
                     .padding(24)
                 }
             }
+            #if os(macOS)
+            .frame(minWidth: 720, minHeight: 540)
+            #endif
             .studyChrome()
             .onAppear(perform: bootstrap.openIfNeeded)
         }

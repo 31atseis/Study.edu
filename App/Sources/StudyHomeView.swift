@@ -27,6 +27,7 @@ struct StudyHomeView: View {
     @AppStorage("Study.developerConsoleEnabled") private var consoleEnabled = false
     @StateObject private var workspace: SubjectWorkspace
     @State private var activeSheet: Sheet?
+    @State private var driveSubject: Subject?
     @State private var activeAlert: WorkspaceAlert?
     @State private var showsConsole = false
     @State private var showsLab = false
@@ -487,6 +488,14 @@ struct StudyHomeView: View {
                     StudyActivityTile("Практика", description: "Учебные задачи по информационной безопасности",
                                       symbol: .practice, tint: .teal) { activeSheet = .practice(.cyber) }
                 }
+                if templates.isEmpty {
+                    StudyActivityTile("Практика по материалам", description: "Упражнения, экзаменационные вопросы и теория",
+                                      symbol: .practice, tint: .teal) { activeSheet = .materialPractice(subject) }
+                }
+                if subject.name.localizedCaseInsensitiveContains("английск") || subject.name.localizedCaseInsensitiveContains("english") || subject.name.localizedCaseInsensitiveContains("ielts") {
+                    StudyActivityTile("Аудирование", description: "Добавляй и слушай аудиофайлы",
+                                      symbol: .audio, tint: .violet) { activeSheet = .audio(subject) }
+                }
                 StudyActivityTile("Банк задач", description: "Задачи из материалов и история решений",
                                   detail: problems, symbol: .bank, tint: .amber) {
                     activeSheet = .problemBank(subject)
@@ -614,8 +623,14 @@ struct StudyHomeView: View {
             ProblemBankView(store: workspace.store, subject: subject) { activeSheet = nil }
         case let .preparation(subject):
             StudyExamCenter(store: workspace.store, subject: subject) { activeSheet = nil }
+        case let .audio(subject):
+            SubjectAudioView(store: workspace.store, subject: subject) { activeSheet = nil }
+        case let .materialPractice(subject):
+            ProblemPractice(store: workspace.store, close: { activeSheet = nil }, materialSubject: subject, initialSubject: nil)
         case let .practice(kind):
-            ProblemPractice(store: workspace.store, close: { activeSheet = nil }, initialSubject: kind)
+            if let subject = workspace.subjects.first(where: { $0.name == kind.title }) {
+                ProblemPractice(store: workspace.store, close: { activeSheet = nil }, materialSubject: subject, initialSubject: kind)
+            }
         case .ielts:
             IeltsView(store: workspace.store) { activeSheet = nil }
         case .cyberCourse:
@@ -661,6 +676,17 @@ struct StudyHomeView: View {
                     VStack(alignment: .leading, spacing: StudyTheme.rowSpacing) {
                         Button("Шаблон запроса для ChatGPT") { showsPromptSettings = true }
                         Button("Лаборатория") { showsLab = true }
+                        Text("Google Диск · материалы").font(.headline)
+                        Menu {
+                            ForEach(workspace.subjects) { subject in
+                                Button(subject.name) { driveSubject = subject }
+                            }
+                        } label: { Label("Выбрать предмет и файлы", systemImage: "folder") }
+                        .disabled(workspace.subjects.isEmpty)
+                        Text(workspace.subjects.isEmpty ? "Сначала создайте предмет." :
+                             "Через приложение Диска или браузер. Подключать резервные копии не нужно.")
+                            .font(.footnote).foregroundColor(.secondary)
+                        Divider()
                         StudyBackupControls(store: workspace.store, onRestore: loadSubjects)
                         Toggle("Показывать кнопку консоли разработчика", isOn: $consoleEnabled)
                         if consoleEnabled {
@@ -673,6 +699,15 @@ struct StudyHomeView: View {
             }
         }
         .background(StudyTheme.panel(for: colorScheme))
+        .sheet(item: $driveSubject) { subject in
+            MaterialLibraryView(workspace: workspace, subjectID: subject.id, startsWithDrive: true) {
+                driveSubject = nil
+            }
+            .studyChrome()
+            #if os(macOS)
+            .frame(minWidth: 500, idealWidth: 620, minHeight: 460)
+            #endif
+        }
         #if os(macOS)
         .frame(minWidth: 440, idealWidth: showsConsole ? 660 : 450, minHeight: showsConsole || showsPromptSettings || showsLab ? 420 : 200)
         #endif
@@ -727,7 +762,7 @@ struct StudyHomeView: View {
     }
 
     private enum Sheet: Identifiable {
-        case create, settings, rhythm, cyberCourse, ielts, edit(Subject), materials(Subject, sources: Bool), practice(ProblemSubject), problemBank(Subject), preparation(Subject)
+        case create, settings, rhythm, cyberCourse, ielts, edit(Subject), materials(Subject, sources: Bool), practice(ProblemSubject), audio(Subject), materialPractice(Subject), problemBank(Subject), preparation(Subject)
 
         var id: String {
             switch self {
@@ -737,6 +772,8 @@ struct StudyHomeView: View {
             case .cyberCourse: return "cyber-course"
             case .ielts: return "ielts"
             case let .practice(kind): return "practice-" + kind.rawValue
+            case let .audio(subject): return "audio-" + subject.id.uuidString
+            case let .materialPractice(subject): return "practice-material-" + subject.id.uuidString
             case let .edit(subject): return "edit-\(subject.id)"
             case let .materials(subject, sources): return "materials-\(subject.id)-\(sources)"
             case let .problemBank(subject): return "problem-bank-\(subject.id)"
@@ -819,16 +856,26 @@ private struct StudyBackupControls: View {
             Divider()
             cloudControls
             Divider()
-            Text("Google Drive").font(.headline)
+            Text("Google Диск · резервные копии").font(.headline)
             if googleAccount.isConnected {
                 Text("Авторизация сохранена").font(.footnote).foregroundColor(.secondary)
+                Button("Сохранить копию на Google Диске") { transferDrive(upload: true) }
+                Button("Восстановить последнюю копию с Google Диска") { transferDrive(upload: false) }
                 Button("Отключить Google") { googleAccount.disconnect() }
             } else {
-                Button(googleAccount.busy ? "Подключение…" : "Подключить Google") { googleAccount.connect() }
+                Button(googleAccount.busy ? "Подключение…" : "Подключить для резервных копий") { googleAccount.connect(store: store) }
                     .disabled(googleAccount.busy)
+                #if os(macOS)
+                if googleAccount.busy, let link = googleAccount.loginLink {
+                    Button("Скопировать ссылку для входа") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(link.absoluteString, forType: .string)
+                    }
+                }
+                #endif
                 if googleAccount.busy { Button("Отменить вход") { googleAccount.cancelConnect() } }
             }
-            Text("Синхронизация файлов ещё не подключена.").font(.footnote).foregroundColor(.secondary)
+
             if let error = googleAccount.message { Text(error).font(.footnote).foregroundColor(.secondary) }
             if let status {
                 Text(status).font(.footnote).foregroundColor(.secondary)
@@ -868,6 +915,34 @@ private struct StudyBackupControls: View {
                 },
                 secondaryButton: .cancel { pendingRestore = nil }
             )
+        }
+    }
+
+    private func transferDrive(upload: Bool) {
+        guard !cloudBusy else { return }
+        cloudBusy = true
+        status = upload ? "Сохраняем копию…" : "Загружаем копию…"
+        Task { @MainActor in
+            defer { cloudBusy = false }
+            do {
+                let local = try store.exportBackup()
+                let (client, token) = try await googleAccount.driveSession()
+                if upload {
+                    try await client.uploadBackup(local, accessToken: token)
+                    status = "Копия сохранена на Google Диске."
+                } else if let archive = try await client.latestBackup(accessToken: token) {
+                    expectedLocal = local
+                    pendingRestore = archive
+                    status = nil
+                    confirmsRestore = true
+                } else {
+                    status = "В этом аккаунте пока нет копий Study."
+                }
+            } catch GoogleDriveError.httpStatus(let code) {
+                status = "Google Диск вернул ошибку HTTP \(code)."
+            } catch {
+                status = error.localizedDescription
+            }
         }
     }
 
@@ -1029,6 +1104,7 @@ private final class StudyGoogleAccount: NSObject, ObservableObject {
     @Published private(set) var isConnected = false
     @Published private(set) var message: String?
     #if os(macOS)
+    @Published private(set) var loginLink: URL?
     private var listener: GoogleLoopbackListener?
     #else
     private var webSession: ASWebAuthenticationSession?
@@ -1042,14 +1118,39 @@ private final class StudyGoogleAccount: NSObject, ObservableObject {
         isConnected = refreshToken() != nil
     }
 
-    func connect() {
+    private struct KeychainWriteFailure: Error { let status: OSStatus }
+
+    func connect(store: StudyStore) {
         guard !busy else { return }
+        let log = StudyLogger(store: store)
+        log.record(category: .console, message: "Начат вход в Гугл Диск")
+        func failure(_ error: Error) -> String {
+            if let response = error as? GoogleTokenFailure {
+                log.record(category: .console, level: .error, message: "Ошибка обмена кода",
+                           details: response.diagnostics)
+                return response.localizedDescription
+            }
+            if let keychain = error as? KeychainWriteFailure {
+                log.record(category: .console, level: .error, message: "Ошибка записи в Связку ключей",
+                           details: ["keychain": String(keychain.status)])
+                return "Google подтвердил вход, но не удалось сохранить доступ в Связке ключей (OSStatus \(keychain.status))."
+            }
+            if let network = error as? URLError {
+                log.record(category: .console, level: .error, message: "Ошибка сети при входе",
+                           details: ["network": String(network.errorCode)])
+                return "Ошибка сети при входе в Google (URLError \(network.errorCode))."
+            }
+            let message = "Не удалось завершить вход"
+            log.record(category: .console, level: .error, message: message)
+            return message
+        }
         #if os(macOS)
         guard let clientID = Bundle.main.object(forInfoDictionaryKey: "StudyGoogleClientID") as? String else {
             message = "Не настроен Google Client ID."
             return
         }
         do {
+            loginLink = nil
             let server = try GoogleLoopbackListener()
             listener = server
             let authorizationID = UUID()
@@ -1059,11 +1160,14 @@ private final class StudyGoogleAccount: NSObject, ObservableObject {
             server.start { [weak self, weak server] port in
                 guard let self, let server, self.listener === server, self.authorizationID == authorizationID else { return }
                 do {
+                    log.record(category: .console, message: "Открыт локальный порт", details: ["port": String(port)])
                     let request = try GoogleOAuthRequest(clientID: clientID, loopbackPort: port)
                     server.onCallback = { [weak self] url in
                         guard let self, self.authorizationID == authorizationID else { return false }
                         do {
                             let code = try request.authorizationCode(from: url)
+                            log.record(category: .console, message: "Ответ проверен, начат обмен кода")
+                            self.loginLink = nil
                             self.listener?.cancel()
                             self.listener = nil
                             Task { @MainActor in
@@ -1078,15 +1182,18 @@ private final class StudyGoogleAccount: NSObject, ObservableObject {
                                     let tokens = try await client.exchange(code: code, request: request, clientID: clientID)
                                     guard self.authorizationID == authorizationID else { return }
                                     guard let token = tokens.refreshToken, !token.isEmpty else {
+                                        log.record(category: .console, level: .error, message: "Нет данных для повторного входа")
                                         self.message = "Google не выдал токен для повторного входа."
                                         return
                                     }
+                                    log.record(category: .console, message: "Обмен завершён", details: ["http": "200"])
                                     try self.storeRefreshToken(token)
+                                    log.record(category: .console, message: "Вход завершён")
                                     self.isConnected = true
                                     self.message = nil
                                 } catch {
                                     if self.authorizationID == authorizationID {
-                                        self.message = "Не удалось завершить авторизацию Google. Проверьте настройки OAuth."
+                                        self.message = failure(error)
                                     }
                                 }
                             }
@@ -1096,12 +1203,17 @@ private final class StudyGoogleAccount: NSObject, ObservableObject {
                             self.listener = nil
                             self.busy = false
                             self.authorizationID = nil
+                            log.record(category: .console, level: .error, message: "Доступ не предоставлен")
                             self.message = "Доступ к Google не предоставлен."
                             return true
-                        } catch { return false }
+                        } catch {
+                            log.record(category: .console, level: .warning, message: "Локальный ответ отклонён")
+                            return false
+                        }
                     }
-                    guard NSWorkspace.shared.open(request.authorizationURL) else {
-                        throw GoogleOAuthError.invalidCallback
+                    self.loginLink = request.authorizationURL
+                    if !NSWorkspace.shared.open(request.authorizationURL) {
+                        self.message = "Скопируйте ссылку и откройте её в браузере."
                     }
                 } catch {
                     server.cancel()
@@ -1139,14 +1251,17 @@ private final class StudyGoogleAccount: NSObject, ObservableObject {
                     do {
                         guard let url else { throw GoogleOAuthError.authorizationDenied }
                         let code = try request.authorizationCode(from: url)
+                        log.record(category: .console, message: "Ответ проверен, начат обмен кода")
                         let credentials = try await GoogleOAuthTokenClient(transport: Self.transport)
                             .exchange(code: code, request: request, clientID: clientID)
                         guard self.authorizationID == token else { return }
                         guard let refresh = credentials.refreshToken, !refresh.isEmpty else { throw GoogleOAuthError.authorizationDenied }
+                        log.record(category: .console, message: "Обмен завершён", details: ["http": "200"])
                         try self.storeRefreshToken(refresh)
+                        log.record(category: .console, message: "Вход завершён")
                         self.isConnected = true
                     } catch {
-                        if self.authorizationID == token { self.message = "Не удалось завершить вход Google. Проверьте настройки OAuth и повторите попытку." }
+                        if self.authorizationID == token { self.message = failure(error) }
                     }
                 }
             }
@@ -1173,6 +1288,15 @@ private final class StudyGoogleAccount: NSObject, ObservableObject {
         #endif
         busy = false
         message = "Вход отменён."
+    }
+
+    func driveSession() async throws -> (GoogleDriveClient, String) {
+        guard let token = refreshToken(),
+              let clientID = Bundle.main.object(forInfoDictionaryKey: "StudyGoogleClientID") as? String else {
+            throw GoogleOAuthError.authorizationDenied
+        }
+        let credentials = try await GoogleOAuthTokenClient(transport: Self.transport).refresh(token: token, clientID: clientID)
+        return (GoogleDriveClient(transport: Self.transport), credentials.accessToken)
     }
 
     func disconnect() {
@@ -1208,9 +1332,10 @@ private final class StudyGoogleAccount: NSObject, ObservableObject {
             var item = query
             item[kSecValueData as String] = Data(token.utf8)
             item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw GoogleOAuthError.authorizationDenied }
+            let added = SecItemAdd(item as CFDictionary, nil)
+            guard added == errSecSuccess else { throw KeychainWriteFailure(status: added) }
         } else if status != errSecSuccess {
-            throw GoogleOAuthError.authorizationDenied
+            throw KeychainWriteFailure(status: status)
         }
     }
 
